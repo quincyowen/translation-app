@@ -1,0 +1,102 @@
+"""Web server: serves the listener page and pushes captions + audio over a WebSocket.
+
+Listeners open http://<this-mac>:8080 on their phone, tap once, and hear the
+Spanish audio through their own earbuds. Nothing leaves the building.
+"""
+import asyncio
+import logging
+from pathlib import Path
+
+from aiohttp import web
+
+log = logging.getLogger("hub")
+STATIC = Path(__file__).resolve().parent.parent / "static"
+
+
+class Hub:
+    def __init__(self, sample_rate: int, control=None):
+        self.sample_rate = sample_rate
+        self.control = control
+        self.clients: set[web.WebSocketResponse] = set()
+        self.loop: asyncio.AbstractEventLoop | None = None
+
+    # ---- called from worker threads -------------------------------------
+    def publish_json(self, obj: dict) -> None:
+        if self.loop:
+            asyncio.run_coroutine_threadsafe(self._broadcast(obj=obj), self.loop)
+
+    def publish_audio(self, pcm: bytes) -> None:
+        if self.loop:
+            asyncio.run_coroutine_threadsafe(self._broadcast(data=pcm), self.loop)
+
+    # ---- event-loop side -------------------------------------------------
+    async def _send(self, ws, obj, data):
+        try:
+            if obj is not None:
+                await asyncio.wait_for(ws.send_json(obj), 3)
+            else:
+                await asyncio.wait_for(ws.send_bytes(data), 3)
+        except Exception:
+            self.clients.discard(ws)
+
+    async def _broadcast(self, obj=None, data=None):
+        if self.clients:
+            await asyncio.gather(*(self._send(ws, obj, data) for ws in list(self.clients)))
+
+    async def _ws(self, request):
+        ws = web.WebSocketResponse(heartbeat=20)
+        await ws.prepare(request)
+        await ws.send_json({"type": "hello", "sampleRate": self.sample_rate})
+        self.clients.add(ws)
+        log.info("Listener joined (%d connected)", len(self.clients))
+        try:
+            async for _ in ws:
+                pass
+        finally:
+            self.clients.discard(ws)
+            log.info("Listener left (%d connected)", len(self.clients))
+        return ws
+
+    async def _status(self, request):
+        return web.json_response({"listeners": len(self.clients)})
+
+    async def _index(self, request):
+        return web.FileResponse(STATIC / "index.html")
+
+    async def _control_page(self, request):
+        return web.FileResponse(STATIC / "control.html")
+
+    async def _state(self, request):
+        s = self.control.state() if self.control else {}
+        s["listeners"] = len(self.clients)
+        return web.json_response(s)
+
+    async def _set(self, request):
+        from .control import MODES
+        c = self.control
+        if c is None:
+            return web.json_response({"error": "no control"}, status=404)
+        if c.pin and request.headers.get("X-Pin") != c.pin:
+            return web.json_response({"error": "pin"}, status=403)
+        data = await request.json()
+        if data.get("mode") in MODES:
+            c.mode = data["mode"]
+            log.info("Mode set to %s", c.mode)
+        if "gate_db" in data:
+            c.gate_db = max(-80.0, min(0.0, float(data["gate_db"])))
+        if data.get("mark") and c.session:
+            c.session.mark(str(data["mark"])[:80])
+            log.info("Mark: %s", data["mark"])
+        return web.json_response(c.state())
+
+    def app(self) -> web.Application:
+        app = web.Application()
+        app.add_routes([
+            web.get("/", self._index),
+            web.get("/ws", self._ws),
+            web.get("/api/status", self._status),
+            web.get("/control", self._control_page),
+            web.get("/api/state", self._state),
+            web.post("/api/control", self._set),
+        ])
+        return app

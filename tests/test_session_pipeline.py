@@ -1,0 +1,90 @@
+"""End-to-end check of gate -> ASR loop -> timecodes -> session files, using a fake
+speech recognizer (no Mac, models, or audio hardware needed)."""
+import csv, queue, sys, tempfile, threading, time, types, wave, pathlib
+import numpy as np
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
+# ---- fake mlx / parakeet_mlx ----------------------------------------------
+SCRIPT = [(2.5, "Good"), (2.9, "morning"), (3.3, "church."),
+          (4.5, "Today"), (4.9, "we"), (5.3, "open"), (5.7, "Romans.")]
+
+
+class FakeStream:
+    def __init__(self): self.t = 0.0
+    def __enter__(self): return self
+    def __exit__(self, *a): pass
+    def add_audio(self, arr): self.t += len(arr) / 16000
+    @property
+    def result(self):
+        return types.SimpleNamespace(text=" ".join(w for at, w in SCRIPT if at <= self.t))
+
+
+class FakeModel:
+    def transcribe_stream(self, **kw): return FakeStream()
+
+mlx = types.ModuleType("mlx"); core = types.ModuleType("mlx.core"); core.array = lambda x: x
+mlx.core = core
+pk = types.ModuleType("parakeet_mlx"); pk.from_pretrained = lambda _id: FakeModel()
+sys.modules.update({"mlx": mlx, "mlx.core": core, "parakeet_mlx": pk})
+
+from svc.asr import StreamingASR
+from svc.control import Control
+from svc.session import Session
+
+
+def test_full_run():
+    tmp = tempfile.mkdtemp()
+    ctl = Control(gate_db=-44, hold_s=1.5)
+    sess = Session(tmp, "test")
+
+    def on_sentence(en, ts, te):
+        sess.add_segment(en, "ES: " + en, ts, te, b"\x01\x00" * 2205)  # 0.1 s of "voice"
+
+    asr = StreamingASR(on_sentence, control=ctl, session=sess)
+    q = queue.Queue(); stop = threading.Event()
+
+    # 0-2 s quiet (worship), 2-6 s speech-level audio, 6-10 s quiet
+    rng = np.random.default_rng(0)
+    for i in range(0, 160000, 1600):
+        t = i / 16000
+        loud = 2.0 <= t < 6.0
+        q.put((rng.normal(0, 0.1 if loud else 0.0, 1600)).astype(np.float32))
+
+    th = threading.Thread(target=asr.run, args=(q, stop)); th.start()
+    while not q.empty(): time.sleep(0.05)
+    time.sleep(0.6); stop.set(); th.join(); sess.close()
+
+    d = sess.dir
+    en = (d / "transcript_en.txt").read_text().splitlines()
+    es = (d / "transcript_es.txt").read_text().splitlines()
+    assert en == ["Good morning church.", "Today we open Romans."], en
+    assert es == ["ES: " + x for x in en]
+
+    rows = list(csv.DictReader(open(d / "segments.csv")))
+    assert [r["line"] for r in rows] == ["1", "2"]
+    s1 = float(rows[0]["start"].split(":")[2]); e1 = float(rows[0]["end"].split(":")[2])
+    assert 2.0 <= s1 <= 3.1 and 3.0 <= e1 <= 4.1, (s1, e1)      # roughly when it was spoken
+    s2 = float(rows[1]["start"].split(":")[2])
+    assert 4.0 <= s2 <= 5.2, s2
+    assert rows[0]["span"] == rows[1]["span"] == "1"            # one continuous speech span
+    assert "," not in rows[0]["start"] and "T" in rows[0]["start_wall"]
+
+    gate = list(csv.DictReader(open(d / "gate_log.csv")))
+    kinds = [g["event"] for g in gate]
+    assert kinds == ["open", "close"], kinds
+    assert 1.5 <= float(gate[0]["seconds"]) <= 2.5              # opened as speech began
+    assert 7.0 <= float(gate[1]["seconds"]) <= 8.5              # closed after the hold time
+
+    srt = (d / "captions_en.srt").read_text()
+    assert "1\n00:00:0" in srt and " --> " in srt and "Good morning church." in srt
+
+    with wave.open(str(d / "speaking_mics.wav")) as w:
+        assert w.getframerate() == 16000 and abs(w.getnframes() / 16000 - 10) < 0.5
+    with wave.open(str(d / "spanish_voice.wav")) as w:
+        assert w.getframerate() == 22050 and w.getnframes() > 4400
+    print("session pipeline ok:", rows[0]["start"], "->", rows[0]["end"], "|", rows[1]["start"])
+
+
+if __name__ == "__main__":
+    test_full_run()

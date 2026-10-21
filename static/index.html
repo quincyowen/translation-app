@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traducción en vivo</title>
+<style>
+  :root { --bg:#10151c; --fg:#f2f5f8; --muted:#9aa7b4; --accent:#3b82f6; }
+  @media (prefers-color-scheme: light) { :root { --bg:#f6f8fa; --fg:#14202b; --muted:#5b6b7a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:18px/1.45 system-ui,-apple-system,sans-serif;
+         min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:24px 16px; }
+  h1 { font-size:1.3rem; margin:0 0 4px; }
+  p.sub { margin:0 0 24px; color:var(--muted); text-align:center; }
+  button { font:inherit; border:0; border-radius:14px; padding:18px 28px; background:var(--accent); color:#fff; width:100%; max-width:420px; }
+  button.secondary { background:transparent; color:var(--muted); border:1px solid var(--muted); padding:10px 16px; width:auto; font-size:.9rem; }
+  #status { margin:14px 0; color:var(--muted); font-size:.95rem; }
+  #captions { width:100%; max-width:560px; margin-top:12px; }
+  #captions div { padding:10px 0; border-top:1px solid color-mix(in srgb, var(--muted) 30%, transparent); }
+  #captions div:last-child { font-size:1.25rem; }
+  #captions div:not(:last-child) { color:var(--muted); font-size:1rem; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+  <h1>Traducción al español</h1>
+  <p class="sub">Use audífonos. Toque el botón una sola vez.</p>
+  <button id="start">▶ Escuchar en español</button>
+  <div id="status"></div>
+  <button id="toggleCaps" class="secondary hidden">Ocultar texto</button>
+  <div id="captions"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let ctx, ws, sr = 22050, nextTime = 0, showCaps = true, wake = null;
+const MAX_LAG = 6;          // seconds; if we fall further behind, skip ahead
+const MIN_LEAD = 0.08;
+
+// iPhones mute Web Audio when the silent switch is on; a looping silent
+// <audio> element moves the page into the "playback" category and avoids that.
+function silentLoop() {
+  const n = 800, b = new DataView(new ArrayBuffer(44 + n * 2));
+  const s = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  s(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); s(8, 'WAVEfmt ');
+  b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true);
+  s(36, 'data'); b.setUint32(40, n * 2, true);
+  const a = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' })));
+  a.loop = true; a.play().catch(() => {});
+}
+
+async function start() {
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  await ctx.resume();
+  silentLoop();
+  try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
+  $('start').classList.add('hidden');
+  $('toggleCaps').classList.remove('hidden');
+  connect();
+}
+
+function connect() {
+  $('status').textContent = 'Conectando…';
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => { $('status').textContent = 'Conectado. Esperando la traducción…'; };
+  ws.onclose = () => { $('status').textContent = 'Reconectando…'; setTimeout(connect, 1500); };
+  ws.onmessage = e => {
+    if (typeof e.data === 'string') {
+      const m = JSON.parse(e.data);
+      if (m.type === 'hello') sr = m.sampleRate;
+      if (m.type === 'caption') addCaption(m.es);
+    } else {
+      play(e.data);
+    }
+  };
+}
+
+function play(buf) {
+  const i16 = new Int16Array(buf), f = new Float32Array(i16.length);
+  for (let i = 0; i < i16.length; i++) f[i] = i16[i] / 32768;
+  const ab = ctx.createBuffer(1, f.length, sr);
+  ab.copyToChannel(f, 0);
+  const src = ctx.createBufferSource();
+  src.buffer = ab; src.connect(ctx.destination);
+  const now = ctx.currentTime;
+  if (nextTime < now + MIN_LEAD || nextTime - now > MAX_LAG) nextTime = now + MIN_LEAD;
+  src.start(nextTime);
+  nextTime += ab.duration;
+  $('status').textContent = '🔊 En vivo';
+}
+
+function addCaption(t) {
+  const d = document.createElement('div'); d.textContent = t;
+  const c = $('captions'); c.appendChild(d);
+  while (c.children.length > 6) c.removeChild(c.firstChild);
+}
+
+$('start').onclick = start;
+$('toggleCaps').onclick = () => {
+  showCaps = !showCaps;
+  $('captions').classList.toggle('hidden', !showCaps);
+  $('toggleCaps').textContent = showCaps ? 'Ocultar texto' : 'Mostrar texto';
+};
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && ctx) { ctx.resume(); try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {} }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+# Python 3.11+ on Apple Silicon. System tools: ffmpeg (brew install ffmpeg)
+parakeet-mlx
+mlx
+numpy
+sounddevice
+aiohttp
+torch
+transformers
+sentencepiece
+sacremoses
+# Only needed for --translator claude
+anthropic
