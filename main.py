@@ -40,6 +40,8 @@ def parse():
     p.add_argument("--glossary", help="text file of preferred English->Spanish terms (claude translator)")
     p.add_argument("--no-tts", action="store_true", help="captions only, no voice")
     p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--asr-chunk", type=float, default=1.2,
+                   help="seconds of audio per recognizer update; raise if the log warns the ASR is falling behind")
     p.add_argument("--silence-rms", type=float, default=0.004, help="level below which audio counts as a pause")
     p.add_argument("--file", help="test with an audio file instead of a live input")
     p.add_argument("--no-record", action="store_true", help="don't save transcripts/audio for this run")
@@ -126,7 +128,7 @@ def main():
                 log.exception("Pipeline error on: %s", en)
 
     asr = StreamingASR(on_sentence=lambda t, s, e: sentence_q.put((t, s, e)),
-                       silence_rms=a.silence_rms, control=ctl, session=session)
+                       chunk_s=a.asr_chunk, silence_rms=a.silence_rms, control=ctl, session=session)
     threading.Thread(target=pipeline, daemon=True, name="pipeline").start()
     threading.Thread(target=asr.run, args=(audio_q, stop), daemon=True, name="asr").start()
 

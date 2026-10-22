@@ -1,6 +1,6 @@
 """End-to-end check of gate -> ASR loop -> timecodes -> session files, using a fake
 speech recognizer (no Mac, models, or audio hardware needed)."""
-import csv, queue, sys, tempfile, threading, time, types, wave, pathlib
+import csv, dataclasses, queue, sys, tempfile, threading, time, types, wave, pathlib
 import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
@@ -10,25 +10,43 @@ SCRIPT = [(2.5, "Good"), (2.9, "morning"), (3.3, "church."),
           (4.5, "Today"), (4.9, "we"), (5.3, "open"), (5.7, "Romans.")]
 
 
+@dataclasses.dataclass
+class Tok:
+    text: str
+    start: float
+    duration: float
+
+
 class FakeStream:
-    """Each (at, word) appears once `at` seconds of audio have been heard; the word was
-    spoken over the 0.3 s before that. `revise(t, words)` lets a test rewrite earlier words."""
+    """Mimics parakeet-mlx streaming. Each (at, word) appears once `at` seconds of audio have
+    been heard; the word was spoken over the 0.3 s before that. Like the real library, it
+    re-decodes only a sliding draft window (here 2 s) and reports times from the start of the
+    window a token was decoded in. `revise(t, words)` lets a test rewrite recent words."""
+    FRAME = 0.08; drop_size = 25  # encoder frames (2 s)
+
     def __init__(self, script, revise=None):
-        self.t = 0.0; self.script = script; self.revise = revise
+        self.n = 0; self.t = 0.0; self.script = script; self.revise = revise
+        self.audio_buffer = []; self.finalized_tokens = []; self.draft_tokens = []
+        self.win = 0.0  # absolute start of the current draft window
     def __enter__(self): return self
     def __exit__(self, *a): pass
-    def add_audio(self, arr): self.t += len(arr) / 16000
-    @property
-    def result(self):
+    def add_audio(self, arr):
+        self.n += len(arr); self.t = self.n / 16000
         words = [(at, w) for at, w in self.script if at <= self.t]
         if self.revise:
             words = self.revise(self.t, words)
-        toks = [types.SimpleNamespace(text=" " + w, start=at - 0.3, duration=0.25) for at, w in words]
-        return types.SimpleNamespace(text="".join(t.text for t in toks).strip(), tokens=toks)
+        toks = [Tok(w if w in ".,?!" else " " + w, at - 0.3, 0.25) for at, w in words]
+        prev, self.win = self.win, max(0, self.n // 1280 - self.drop_size) * self.FRAME
+        done = len(self.finalized_tokens)
+        self.finalized_tokens += [Tok(x.text, x.start - prev, x.duration) for x in toks[done:] if x.start < self.win]
+        n = len(self.finalized_tokens)
+        self.draft_tokens = [Tok(x.text, x.start - self.win, x.duration) for x in toks[n:]]
 
 
 class FakeModel:
     script, revise = SCRIPT, None
+    preprocessor_config = types.SimpleNamespace(hop_length=160, sample_rate=16000)
+    encoder_config = types.SimpleNamespace(subsampling_factor=8)
     def transcribe_stream(self, **kw): return FakeStream(self.script, self.revise)
 
 mlx = types.ModuleType("mlx"); core = types.ModuleType("mlx.core"); core.array = lambda x: x
@@ -103,14 +121,15 @@ def test_revised_words_are_not_lost():
         out = []
         for at, w in words:
             if w == "three." and t >= 3.5:
-                out += [(at, "3"), (2.9, ".")]  # shorter, and its period re-timed past the cut
+                out += [(at, "3"), (2.75, ".")]  # shorter, and its period re-timed past the cut
             else:
                 out.append((at, w))
         return out
     FakeModel.script, FakeModel.revise = script, staticmethod(revise)
     try:
         got = []
-        asr = StreamingASR(lambda en, ts, te: got.append((en, ts, te)))
+        # Small chunks, so the first sentence is sent before the recognizer revises it.
+        asr = StreamingASR(lambda en, ts, te: got.append((en, ts, te)), chunk_s=0.4)
         q = queue.Queue(); stop = threading.Event()
         for i in range(0, 16000 * 8, 1600):
             q.put(np.full(1600, 0.1 if i < 16000 * 5 else 0.0, np.float32))

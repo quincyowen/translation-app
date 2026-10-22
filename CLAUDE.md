@@ -47,7 +47,7 @@ speaking-mic Dante ch (via DVS) -> audio_io.start_input (mix channels, resample 
 | File | Role |
 |---|---|
 | `main.py` | CLI entry, wires threads: ASR thread, pipeline thread, aiohttp server |
-| `svc/asr.py` | Parakeet streaming loop, speech gate, audio clock, sentence timing |
+| `svc/asr.py` | Parakeet streaming loop, speech gate, audio clock, sentence timing; `StreamClock` fixes token times |
 | `svc/segmenter.py` | Text → finished sentences with char positions (`split_spans`; `Segmenter` for append-only text) |
 | `svc/control.py` | Gate state (auto / on / off, threshold dBFS, hold time) |
 | `svc/translate.py` | `OpusTranslator` (Helsinki-NLP, offline) and `ClaudeTranslator` (needs ANTHROPIC_API_KEY, glossary file) |
@@ -75,28 +75,45 @@ python main.py --input-device "Dante Virtual Soundcard" --input-channel 1,2 \
 ## Status: what is and is not verified
 Tests (run each file with `.venv/bin/python`): `tests/test_segmenter.py`, `tests/test_control.py`, `tests/smoke_server.py`
 (web hub, PIN, control endpoints), `tests/test_session_pipeline.py` (gate → ASR loop → timecodes → all session files, plus
-recognizer word revisions, using a fake recognizer), `tests/test_session_safety.py` (mirror copy, recording failures never raise).
+recognizer word revisions, using a fake windowed recognizer), `tests/test_session_safety.py` (mirror copy, recording failures never raise).
+`tests/asr_check.py <recording>` measures live ASR against an offline transcript (word differences, timecodes, speed); run it
+after any change to `asr.py` and on the production Mac.
 
 **Verified on the dev Mac (M1 Max, macOS 26.6, 2026-10-22):** Python 3.12 venv via `uv` (parakeet-mlx 0.5.3, mlx 0.32.4,
 torch 2.14.1, transformers 5.20.2); all tests pass. `--file` end to end with Parakeet streaming, Opus-MT and `say` (Paulina):
-about 1.3–1.6 s per sentence from finished English to Spanish voice; ASR takes about 0.2 s per 0.4 s chunk. Listener page and
-`/api/state` respond. SIGTERM shuts down cleanly with valid wav files. Only a synthetic `say` clip has been used so far.
+Listener page and `/api/state` respond. SIGTERM shuts down cleanly with valid wav files.
 
-Findings from that first run, now fixed:
-- parakeet-mlx streaming **revises its recent words** (the right context of 256 encoder frames is about 20 s), e.g. "three" →
-  "3". The old char-offset segmenter dropped or repeated words. `asr.py` now remembers the *time* already sent and rebuilds the
-  unsent text from tokens on each update; leftover leading punctuation (a re-timed period) is dropped.
-- Streaming token timestamps **are absolute** from stream start (verified with a 3 s lead-in: about ±0.3 s against offline
-  transcription). Sentence start/end now come from them; `stream_t0` re-bases them after a stream recycle.
-- `--file` now appends 3 s of silence so the last sentence flushes. SIGTERM raises KeyboardInterrupt for a normal shutdown.
+Real sermon test (Judson's 3.4 min clip, board-mix quality), compared against an offline full-context Parakeet transcript:
+live English differs on **2.2% of words**; sentence start timecodes median 0.00 s, 90% within 0.44 s; no ASR backlog in real time;
+**about 1.5 s mean (2.0 s max) per sentence** from finished English to Spanish voice (translate about 0.4 s). Scripture
+references and names translate well (Hechos, Apocalipsis, Mateo, Belén, el Cordero).
+
+How parakeet-mlx 0.5.3 streaming actually behaves (read before touching `asr.py`):
+- Each `add_audio` re-decodes a **draft window** of the last `context_size[1]` = 256 encoder frames (80 ms each, about 20 s);
+  tokens sliding out of it become `finalized_tokens`. Draft words are **revised** ("three" → "3", re-timed periods, stretched
+  last words) and the draft occasionally drops its last several seconds for a few updates.
+- Token times are **relative to the window they were decoded in**, not the stream (a 16 s test clip hid this). `StreamClock`
+  converts them: draft times + current window start; newly finalized times + the previous window start.
+- Cost per update is roughly constant (the whole window is re-encoded), so update size sets the speed: 0.4 s updates ran at
+  about real time on the M1 Max; **1.2 s updates (`--asr-chunk`, default) run about 3× faster than real time** with no accuracy
+  loss. Shorter windows ((256,128), (256,64)) are cheaper but 16–28% word differences: keep 256.
+- `asr.py` therefore cuts sentences by *time*: words starting before the last cut (−0.1 s) are dropped as already sent, plus a
+  repeated last word or bare punctuation just after the cut. Gate and pause detection run per 0.1 s block; the recognizer every
+  `chunk_s`. Remaining live errors are mostly the recognizer's own (e.g. "Revelation 22, verse 20 says" revised to "He says").
+- `--file` appends 3 s of silence so the last sentence flushes.
+
+Opus-MT on the sermon: readable but literal. Misses: "already but not yet" garbled; "cows were lowing" → "se estaban hundiendo";
+"another advocate" → "otro abogado" (RV: "Consolador"); "film developed" → "desarrollada"; tú / usted / vosotros mixed; AD/BC
+inconsistent ("dC" vs "antes de Cristo"). The Claude translator is meant to fix exactly these; not yet tested (no API key set).
 
 **Not yet run on real hardware:** sounddevice and Dante I/O, DVS device names and rates (DVS was not running), phone audio
-playback (iOS and Android), ClaudeTranslator, a real sermon recording, a full-length service (stream recycling at 5 min).
+playback (iOS and Android), ClaudeTranslator, a full-length service (stream recycling at 5 min).
 
 ## Check next on the Mac
-1. A real sermon recording with `--file` (accents, room sound, long run-on sentences).
-2. A 60–90 minute run: memory, backlog, stream recycling, and whether revised words near a cut ever duplicate.
-3. Opus-MT is inconsistent on AD/BC ("dC" vs "antes de Cristo"); the Claude translator's prompt handles this.
+1. ClaudeTranslator on the same sermon (needs `ANTHROPIC_API_KEY`): compare against the Opus-MT misses above.
+2. A 60–90 minute run: memory, backlog, stream recycling.
+3. Possible ASR upgrade if live accuracy matters more: re-transcribe a sliding window with full attention and only send words two
+   consecutive passes agree on ("local agreement", as in whisper_streaming), instead of parakeet-mlx's local-attention streaming.
 4. End-to-end latency per sentence (log prints translate and total seconds). Gate hold (1.5 s) plus silence flush (1.2 s) delay the last sentence of a burst.
 5. Spanish voice quality: `python main.py --list-voices`; download an Enhanced/Premium es_MX or es_419 voice.
 6. `ClaudeTranslator` default model string `claude-haiku-5-5` and the system prompt: verify the model ID and quality on real sermon text.

@@ -97,6 +97,7 @@ Timecodes are kept **next to** the text, never inside it:
 - Stop with Ctrl-C (or `kill`, or a launchd stop) so the audio files are finalized; don't `kill -9`. `--no-record` turns recording off.
 
 ## Tuning
+- `--asr-chunk 1.2`: seconds of audio per recognizer update. If the log warns "ASR is falling behind" (slower Mac), raise it.
 - `--silence-rms 0.004`: raise if room noise keeps it from noticing pauses; lower for quiet mixes.
 - Console shows `translate` and `total` seconds per sentence; watch `sentences waiting` for backlog.
 - Phone Wi-Fi must allow device-to-device access to the Mac (turn off client isolation on that SSID).
