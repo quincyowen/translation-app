@@ -12,8 +12,7 @@ received. Files:
   speaking_mics.wav   the speaking-mic audio exactly as the app heard it (16 kHz mono)
   spanish_voice.wav   the generated Spanish voice on the same timeline (22.05 kHz mono)
 
-Live timecodes are approximate (about +/- 1 s): they come from when the recognizer
-produced the text. For exact word timing in post, re-transcribe speaking_mics.wav.
+Live timecodes come from the recognizer's word timestamps (about +/- 0.3 s). For exact word timing in post, re-transcribe speaking_mics.wav.
 """
 import csv
 import functools

@@ -11,17 +11,25 @@ SCRIPT = [(2.5, "Good"), (2.9, "morning"), (3.3, "church."),
 
 
 class FakeStream:
-    def __init__(self): self.t = 0.0
+    """Each (at, word) appears once `at` seconds of audio have been heard; the word was
+    spoken over the 0.3 s before that. `revise(t, words)` lets a test rewrite earlier words."""
+    def __init__(self, script, revise=None):
+        self.t = 0.0; self.script = script; self.revise = revise
     def __enter__(self): return self
     def __exit__(self, *a): pass
     def add_audio(self, arr): self.t += len(arr) / 16000
     @property
     def result(self):
-        return types.SimpleNamespace(text=" ".join(w for at, w in SCRIPT if at <= self.t))
+        words = [(at, w) for at, w in self.script if at <= self.t]
+        if self.revise:
+            words = self.revise(self.t, words)
+        toks = [types.SimpleNamespace(text=" " + w, start=at - 0.3, duration=0.25) for at, w in words]
+        return types.SimpleNamespace(text="".join(t.text for t in toks).strip(), tokens=toks)
 
 
 class FakeModel:
-    def transcribe_stream(self, **kw): return FakeStream()
+    script, revise = SCRIPT, None
+    def transcribe_stream(self, **kw): return FakeStream(self.script, self.revise)
 
 mlx = types.ModuleType("mlx"); core = types.ModuleType("mlx.core"); core.array = lambda x: x
 mlx.core = core
@@ -52,7 +60,7 @@ def test_full_run():
         q.put((rng.normal(0, 0.1 if loud else 0.0, 1600)).astype(np.float32))
 
     th = threading.Thread(target=asr.run, args=(q, stop)); th.start()
-    while not q.empty(): time.sleep(0.05)
+    while not q.empty() and th.is_alive(): time.sleep(0.05)
     time.sleep(0.6); stop.set(); th.join(); sess.close()
 
     d = sess.dir
@@ -86,5 +94,38 @@ def test_full_run():
     print("session pipeline ok:", rows[0]["start"], "->", rows[0]["end"], "|", rows[1]["start"])
 
 
+def test_revised_words_are_not_lost():
+    """The recognizer rewrites recent words ("three." -> "3.", shorter). Nothing may be
+    dropped or repeated, which happened when sentences were tracked by character position."""
+    script = [(1.0, "Today"), (1.3, "we"), (1.6, "read"), (2.0, "chapter"), (2.4, "three."),
+              (3.0, "For"), (3.3, "God"), (3.6, "so"), (3.9, "loved"), (4.2, "the"), (4.5, "world.")]
+    def revise(t, words):
+        out = []
+        for at, w in words:
+            if w == "three." and t >= 3.5:
+                out += [(at, "3"), (2.9, ".")]  # shorter, and its period re-timed past the cut
+            else:
+                out.append((at, w))
+        return out
+    FakeModel.script, FakeModel.revise = script, staticmethod(revise)
+    try:
+        got = []
+        asr = StreamingASR(lambda en, ts, te: got.append((en, ts, te)))
+        q = queue.Queue(); stop = threading.Event()
+        for i in range(0, 16000 * 8, 1600):
+            q.put(np.full(1600, 0.1 if i < 16000 * 5 else 0.0, np.float32))
+        th = threading.Thread(target=asr.run, args=(q, stop)); th.start()
+        while not q.empty() and th.is_alive(): time.sleep(0.05)
+        time.sleep(0.6); stop.set(); th.join()
+    finally:
+        FakeModel.script, FakeModel.revise = SCRIPT, None
+    assert [en for en, _, _ in got] == ["Today we read chapter three.", "For God so loved the world."], got
+    (_, s1, e1), (_, s2, e2) = got
+    assert abs(s1 - 0.7) < 0.01 and abs(e1 - 2.35) < 0.01, (s1, e1)   # straight from word timestamps
+    assert abs(s2 - 2.7) < 0.01 and abs(e2 - 4.45) < 0.01, (s2, e2)
+    print("ok test_revised_words_are_not_lost")
+
+
 if __name__ == "__main__":
     test_full_run()
+    test_revised_words_are_not_lost()

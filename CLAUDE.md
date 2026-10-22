@@ -36,7 +36,7 @@ distribution or sale.
 ## Architecture
 ```
 speaking-mic Dante ch (via DVS) -> audio_io.start_input (mix channels, resample to 16 kHz mono)
-   -> asr.StreamingASR (parakeet-mlx streaming; gate zeroes audio when mics are quiet; Segmenter makes sentences)
+   -> asr.StreamingASR (parakeet-mlx streaming; gate zeroes audio when mics are quiet; sentences cut by word timestamps)
    -> translate (OpusTranslator offline | ClaudeTranslator via API, optional)
    -> tts.SayTTS (macOS `say`, Spanish voice)  -> PCM int16 mono 22050 Hz
         |-> audio_io.DeviceOutput (DVS tx channel -> Symetrix translator input)
@@ -48,7 +48,7 @@ speaking-mic Dante ch (via DVS) -> audio_io.start_input (mix channels, resample 
 |---|---|
 | `main.py` | CLI entry, wires threads: ASR thread, pipeline thread, aiohttp server |
 | `svc/asr.py` | Parakeet streaming loop, speech gate, audio clock, sentence timing |
-| `svc/segmenter.py` | Growing transcript → finished sentences (`update_spans` also returns char positions) |
+| `svc/segmenter.py` | Text → finished sentences with char positions (`split_spans`; `Segmenter` for append-only text) |
 | `svc/control.py` | Gate state (auto / on / off, threshold dBFS, hold time) |
 | `svc/translate.py` | `OpusTranslator` (Helsinki-NLP, offline) and `ClaudeTranslator` (needs ANTHROPIC_API_KEY, glossary file) |
 | `svc/tts.py` | `SayTTS`; swap-in point for Piper / MOSS-TTS-Nano / NVIDIA Magpie (`__call__(text) -> int16 mono PCM bytes`) |
@@ -73,21 +73,30 @@ python main.py --input-device "Dante Virtual Soundcard" --input-channel 1,2 \
 `--also-save-to <folder>` mirrors text each minute and everything at the end.
 
 ## Status: what is and is not verified
-Written in a Linux cloud sandbox with **no Mac, MLX, audio hardware or Dante**. Passing there (run each file with `python3`):
-`tests/test_segmenter.py`, `tests/test_control.py`, `tests/smoke_server.py` (web hub, PIN, control endpoints),
-`tests/test_session_pipeline.py` (gate → ASR loop → timecodes → all session files, using a fake recognizer),
-`tests/test_session_safety.py` (mirror copy, recording failures never raise).
+Tests (run each file with `.venv/bin/python`): `tests/test_segmenter.py`, `tests/test_control.py`, `tests/smoke_server.py`
+(web hub, PIN, control endpoints), `tests/test_session_pipeline.py` (gate → ASR loop → timecodes → all session files, plus
+recognizer word revisions, using a fake recognizer), `tests/test_session_safety.py` (mirror copy, recording failures never raise).
 
-**Never run on real hardware:** parakeet-mlx streaming, Opus-MT, `say`, sounddevice and Dante I/O, DVS device names and rates,
-phone audio playback (iOS and Android), ClaudeTranslator. Expect bugs there; the first Mac session is the real test.
+**Verified on the dev Mac (M1 Max, macOS 26.6, 2026-10-22):** Python 3.12 venv via `uv` (parakeet-mlx 0.5.3, mlx 0.32.4,
+torch 2.14.1, transformers 5.20.2); all tests pass. `--file` end to end with Parakeet streaming, Opus-MT and `say` (Paulina):
+about 1.3–1.6 s per sentence from finished English to Spanish voice; ASR takes about 0.2 s per 0.4 s chunk. Listener page and
+`/api/state` respond. SIGTERM shuts down cleanly with valid wav files. Only a synthetic `say` clip has been used so far.
 
-## Check first on the Mac
-1. `pip install -r requirements.txt` (Python 3.11+ arm64, `brew install ffmpeg`). Run `--file` with a sermon clip.
-2. parakeet-mlx streaming API as used: `model.transcribe_stream(context_size=(256,256))` as a context manager, `.add_audio(mx.array 1-D float32 at 16 kHz)`,
-   `.result.text`. Confirm the signature on the installed version.
-3. **Token timestamps in streaming mode.** Judson wants accurate timecodes. The installed code suggests token `start`/`end` may be
-   relative to the current encoder window rather than the stream start (not fully verified). If they are absolute, use them in
-   `asr.py` instead of the current "when the text first appeared" estimate (about ±1 s).
+Findings from that first run, now fixed:
+- parakeet-mlx streaming **revises its recent words** (the right context of 256 encoder frames is about 20 s), e.g. "three" →
+  "3". The old char-offset segmenter dropped or repeated words. `asr.py` now remembers the *time* already sent and rebuilds the
+  unsent text from tokens on each update; leftover leading punctuation (a re-timed period) is dropped.
+- Streaming token timestamps **are absolute** from stream start (verified with a 3 s lead-in: about ±0.3 s against offline
+  transcription). Sentence start/end now come from them; `stream_t0` re-bases them after a stream recycle.
+- `--file` now appends 3 s of silence so the last sentence flushes. SIGTERM raises KeyboardInterrupt for a normal shutdown.
+
+**Not yet run on real hardware:** sounddevice and Dante I/O, DVS device names and rates (DVS was not running), phone audio
+playback (iOS and Android), ClaudeTranslator, a real sermon recording, a full-length service (stream recycling at 5 min).
+
+## Check next on the Mac
+1. A real sermon recording with `--file` (accents, room sound, long run-on sentences).
+2. A 60–90 minute run: memory, backlog, stream recycling, and whether revised words near a cut ever duplicate.
+3. Opus-MT is inconsistent on AD/BC ("dC" vs "antes de Cristo"); the Claude translator's prompt handles this.
 4. End-to-end latency per sentence (log prints translate and total seconds). Gate hold (1.5 s) plus silence flush (1.2 s) delay the last sentence of a burst.
 5. Spanish voice quality: `python main.py --list-voices`; download an Enhanced/Premium es_MX or es_419 voice.
 6. `ClaudeTranslator` default model string `claude-haiku-5-5` and the system prompt: verify the model ID and quality on real sermon text.

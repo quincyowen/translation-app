@@ -1,5 +1,4 @@
 """Streaming English speech recognition on Apple Silicon (parakeet-mlx)."""
-import bisect
 import logging
 import queue
 import threading
@@ -8,7 +7,7 @@ from typing import Callable
 
 import numpy as np
 
-from .segmenter import Segmenter
+from .segmenter import split_spans
 
 log = logging.getLogger("asr")
 
@@ -19,7 +18,12 @@ class StreamingASR:
     """Feeds audio to Parakeet and hands finished sentences to `on_sentence(text, t_start, t_end)`.
 
     t_start / t_end are seconds on the app's own audio clock (0 = first audio received),
-    estimated from when each piece of text first appeared (accurate to about a second).
+    taken from the recognizer's word timestamps (about +/- 0.3 s).
+
+    The recognizer keeps revising its most recent words (roughly the last 20 s with the
+    default context), e.g. "chapter three" later becomes "chapter 3". So we never track a
+    position in its text; we remember the time up to which words were already sent and
+    rebuild the unsent text from the tokens after that time on every update.
     """
 
     def __init__(
@@ -59,29 +63,32 @@ class StreamingASR:
             return ctx, ctx.__enter__()
 
         ctx, stream = open_stream()
-        seg = Segmenter()
+        stream_t0 = 0.0  # audio time at which the current recognizer stream started
+        sent_until = 0.0  # stream time up to which words have been handed out
         started = time.monotonic()
         buf: list[np.ndarray] = []
         buf_n = 0
         quiet = 0.0
         heard_speech = False
         was_active = False
-        # (text length, audio time) checkpoints: when did the transcript first reach N characters?
-        marks_len: list[int] = []
-        marks_t: list[float] = []
 
-        def t_at(char_idx: int) -> float:
-            """Audio time at which the transcript first reached char_idx characters."""
-            if not marks_len:
-                return self.audio_t
-            i = bisect.bisect_left(marks_len, char_idx)
-            return marks_t[min(i, len(marks_t) - 1)]
-
-        def emit(spans):
+        def emit(final: bool = False) -> None:
+            nonlocal sent_until
+            toks = [t for t in stream.result.tokens if t.start + t.duration / 2 >= sent_until]
+            # A sentence's closing punctuation is sometimes re-timed to just after the
+            # cut, so it shows up again on its own; it belongs to what was already sent.
+            while toks and not any(c.isalnum() for c in toks[0].text):
+                toks.pop(0)
+            text, owner = "", []  # owner[i] = token that produced character i
+            for t in toks:
+                text += t.text
+                owner += [t] * len(t.text)
+            spans, _ = split_spans(text, final)
             for piece, a, b in spans:
-                t_start = max(0.0, t_at(a + 1) - self.chunk_s)
-                t_end = max(t_start, t_at(b))
-                self.on_sentence(piece, t_start, t_end)
+                first, last = owner[a], owner[b - 1]
+                t_start = stream_t0 + first.start
+                self.on_sentence(piece, t_start, max(t_start, stream_t0 + last.start + last.duration))
+                sent_until = last.start + last.duration
 
         try:
             while not stop.is_set():
@@ -125,22 +132,17 @@ class StreamingASR:
                     heard_speech = True
 
                 stream.add_audio(mx.array(chunk))
-                text = stream.result.text
-                if not marks_len or len(text) > marks_len[-1]:
-                    marks_len.append(len(text))
-                    marks_t.append(self.audio_t)
-                emit(seg.update_spans(text))
+                emit()
 
                 if quiet >= self.silence_s and heard_speech:
-                    emit(seg.update_spans(stream.result.text, final=True))
+                    emit(final=True)
                     heard_speech = False
                     # Restart the stream occasionally so a 90-minute service
                     # never builds up one enormous context.
                     if time.monotonic() - started > self.recycle_s:
                         ctx.__exit__(None, None, None)
                         ctx, stream = open_stream()
-                        seg.reset()
-                        marks_len.clear(); marks_t.clear()
+                        stream_t0, sent_until = self.audio_t, 0.0
                         started = time.monotonic()
                         log.info("ASR stream recycled")
         finally:

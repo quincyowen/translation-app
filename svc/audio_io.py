@@ -63,7 +63,9 @@ def feed_file(path: str, audio_q: "queue.Queue[np.ndarray]", stop: threading.Eve
         ["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-ac", "1", "-ar", str(ASR_RATE), "-"],
         capture_output=True, check=True,
     )
-    audio = np.frombuffer(proc.stdout, dtype=np.float32)
+    # A few seconds of silence after the clip, as a live input would keep sending,
+    # so the pause detector flushes the last sentence.
+    audio = np.concatenate([np.frombuffer(proc.stdout, dtype=np.float32), np.zeros(3 * ASR_RATE, np.float32)])
     block = 1600
     for i in range(0, len(audio), block):
         if stop.is_set():

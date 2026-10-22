@@ -20,6 +20,7 @@ class OpusTranslator:
         self.torch = torch
         self.tok = MarianTokenizer.from_pretrained(model_id)
         self.model = MarianMTModel.from_pretrained(model_id).eval()
+        self.model.generation_config.max_length = None  # we pass max_new_tokens; avoids a warning per sentence
         self.beams = beams
 
     def __call__(self, en: str, history: list[str]) -> str:

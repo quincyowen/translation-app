@@ -1,7 +1,8 @@
 """Turns a growing live transcript into complete, translatable chunks.
 
-The ASR keeps one running transcript. Each time it grows we call
-``Segmenter.update(full_text)`` and get back any newly *finished* sentences.
+``Segmenter.update(full_text)`` returns any newly *finished* sentences of a transcript
+that only ever grows. The live ASR can't rely on that (the recognizer revises its
+recent words), so it calls ``split_spans`` on just the not-yet-sent text each time.
 A sentence counts as finished once the next sentence has started (so we know
 the punctuation was real), when the speaker pauses (``final=True``), or when
 a run-on gets too long to wait for.
@@ -29,37 +30,43 @@ class Segmenter:
         """Like update(), but each piece comes with its (start, end) character
         positions in `text`, so callers can look up when it was spoken."""
         base = self.done
-        pending = text[base:]
-        out: list[tuple[str, int, int]] = []
-        cut = 0
-
-        def add(raw: str, at: int) -> None:
-            piece = raw.strip()
-            if piece:
-                lead = len(raw) - len(raw.lstrip())
-                out.append((piece, base + at + lead, base + at + lead + len(piece)))
-
-        for m in SENT_END.finditer(pending):
-            add(pending[cut:m.end()], cut)
-            cut = m.end()
-
-        rest = pending[cut:]
-
-        # A speaker who rolls on without a full stop shouldn't stall the
-        # translation: split long runs at a comma, else at a space.
-        while len(rest) > self.max_chars:
-            idx = rest.rfind(", ", 0, self.max_chars)
-            if idx < self.max_chars // 2:
-                idx = rest.rfind(" ", 0, self.max_chars)
-            if idx <= 0:
-                idx = self.max_chars
-            add(rest[: idx + 1], cut)
-            rest = rest[idx + 1:]
-            cut += idx + 1
-
-        if final and rest.strip():
-            add(rest, cut)
-            cut = len(pending)
-
+        out, cut = split_spans(text[base:], final, self.max_chars)
         self.done += cut
-        return out
+        return [(p, base + a, base + b) for p, a, b in out]
+
+
+def split_spans(pending: str, final: bool = False, max_chars: int = 220) -> tuple[list[tuple[str, int, int]], int]:
+    """Finished pieces of `pending` as (text, start, end) character positions, plus how
+    many characters they used up. The unfinished tail is left for next time."""
+    out: list[tuple[str, int, int]] = []
+    cut = 0
+
+    def add(raw: str, at: int) -> None:
+        piece = raw.strip()
+        if piece:
+            lead = len(raw) - len(raw.lstrip())
+            out.append((piece, at + lead, at + lead + len(piece)))
+
+    for m in SENT_END.finditer(pending):
+        add(pending[cut:m.end()], cut)
+        cut = m.end()
+
+    rest = pending[cut:]
+
+    # A speaker who rolls on without a full stop shouldn't stall the
+    # translation: split long runs at a comma, else at a space.
+    while len(rest) > max_chars:
+        idx = rest.rfind(", ", 0, max_chars)
+        if idx < max_chars // 2:
+            idx = rest.rfind(" ", 0, max_chars)
+        if idx <= 0:
+            idx = max_chars
+        add(rest[: idx + 1], cut)
+        rest = rest[idx + 1:]
+        cut += idx + 1
+
+    if final and rest.strip():
+        add(rest, cut)
+        cut = len(pending)
+
+    return out, cut

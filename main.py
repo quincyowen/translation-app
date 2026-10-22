@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import logging
 import queue
+import signal
 import threading
 import time
 
@@ -145,6 +146,10 @@ def main():
         while True:
             await asyncio.sleep(3600)
 
+    def on_term(signum, frame):
+        raise KeyboardInterrupt  # `kill` / launchd stop: shut down like Ctrl-C so the wav files are finalized
+
+    signal.signal(signal.SIGTERM, on_term)
     try:
         asyncio.run(serve())
     except KeyboardInterrupt:

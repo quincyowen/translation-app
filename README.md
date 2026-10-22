@@ -92,9 +92,9 @@ Timecodes are kept **next to** the text, never inside it:
   startup it falls back to `./sessions`.
 - Press **Mark stream start** on `/control` when the stream/recording starts; it logs that moment in
   `gate_log.csv` so you can line the transcript up with the video.
-- Live timecodes are accurate to about a second (they come from when the recognizer produced the text).
+- Live timecodes come from the recognizer's word timestamps and are accurate to about ±0.3 s.
   For exact word-level timing in post, re-transcribe `speaking_mics.wav` with a slower, more accurate model.
-- Stop with Ctrl-C so the audio files are finalized. `--no-record` turns recording off.
+- Stop with Ctrl-C (or `kill`, or a launchd stop) so the audio files are finalized; don't `kill -9`. `--no-record` turns recording off.
 
 ## Tuning
 - `--silence-rms 0.004`: raise if room noise keeps it from noticing pauses; lower for quiet mixes.
