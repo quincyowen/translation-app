@@ -7,7 +7,9 @@
 """
 import argparse
 import asyncio
+import json
 import logging
+import os
 import queue
 import signal
 import threading
@@ -34,10 +36,23 @@ def parse():
     p.add_argument("--control-pin", help="optional PIN required to change mode/threshold on /control")
     p.add_argument("--output-device", help="also play Spanish to this device (e.g. Dante Virtual Soundcard)")
     p.add_argument("--output-channel", type=int, default=2, help="1-based channel for Spanish (default 2)")
-    p.add_argument("--voice", default="Paulina", help="macOS Spanish voice (see --list-voices)")
-    p.add_argument("--translator", choices=["opus", "claude"], default="opus",
-                   help="opus = offline; claude = better quality, needs ANTHROPIC_API_KEY")
-    p.add_argument("--glossary", help="text file of preferred English->Spanish terms (claude translator)")
+    p.add_argument("--tts", choices=["kokoro", "voxtral", "say"], default="kokoro",
+                   help="Spanish voice engine: kokoro (default, fast), voxtral (most natural, heavier, non-commercial "
+                        "licence), say (macOS voices)")
+    p.add_argument("--voice", help="voice name: kokoro ef_dora/em_alex, voxtral es_female/es_male, or a macOS voice "
+                                   "(see --list-voices)")
+    p.add_argument("--tts-speed", type=float, default=1.0, help="Kokoro speaking speed (1.0 = normal)")
+    p.add_argument("--translator", choices=["llm", "opus", "claude"], default="llm",
+                   help="llm = offline local Gemma 3 (default); opus = offline, small, literal; "
+                        "claude = API, needs ANTHROPIC_API_KEY")
+    p.add_argument("--llm-tier", choices=["auto", "large", "medium", "small"], default="auto",
+                   help="local model size; auto picks by unified memory (>=48 GB 27B, >=24 GB 12B, else 4B)")
+    p.add_argument("--llm-model", help="override the mlx-lm model id (any mlx-community instruct model)")
+    p.add_argument("--glossary", help="text file of preferred English->Spanish terms (llm and claude translators)")
+    p.add_argument("--no-filter", action="store_true", help="turn OFF the explicit-content filter (not recommended)")
+    p.add_argument("--filter-words", help="extra words to filter, one per line")
+    p.add_argument("--exit-when-done", action="store_true", help="with --file: stop once the file is translated")
+    p.add_argument("--bench-json", help="write per-sentence timings and memory to this JSON file at exit")
     p.add_argument("--no-tts", action="store_true", help="captions only, no voice")
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--asr-chunk", type=float, default=1.2,
@@ -76,7 +91,6 @@ def main():
 
     stop = threading.Event()
     audio_q: "queue.Queue" = queue.Queue()
-    sentence_q: "queue.Queue[tuple[str, float, float]]" = queue.Queue()
     from svc.control import Control
     from svc.session import Session
     ctl = Control(a.gate_db, a.gate_hold, a.control_pin)
@@ -92,49 +106,36 @@ def main():
         log.info("Recording this service to %s", session.dir)
     hub = Hub(tts_mod.SAMPLE_RATE, ctl)
 
-    translate = make_translator(a.translator, a.glossary)
-    speak = None if a.no_tts else tts_mod.SayTTS(a.voice)
+    from svc.content_filter import ContentFilter, NoFilter
+    from svc.pipeline import Pipeline
+    cfilter = NoFilter() if a.no_filter else ContentFilter(a.filter_words)
+    t_load = time.monotonic()
+    translate = make_translator(a.translator, a.glossary, a.llm_tier, a.llm_model)
+    speak = None if a.no_tts else tts_mod.make_tts(a.tts, a.voice, a.tts_speed)
+    log.info("Models loaded in %.1fs", time.monotonic() - t_load)
     out = None
     if a.output_device and speak:
         out = audio_io.DeviceOutput(tts_mod.SAMPLE_RATE, dev(a.output_device), a.output_channel)
 
-    def pipeline():
-        history: list[str] = []
-        while not stop.is_set():
-            try:
-                en, ts, te = sentence_q.get(timeout=0.3)
-            except queue.Empty:
-                continue
-            if ctl.mode == "off":
-                log.info("Mode OFF - dropped: %s", en)
-                continue
-            t0 = time.monotonic()
-            try:
-                es = translate(en, history[-3:])
-                history.append(en)
-                hub.publish_json({"type": "caption", "en": en, "es": es})
-                t1 = time.monotonic()
-                pcm = None
-                if speak:
-                    pcm = speak(es)
-                    hub.publish_audio(pcm)
-                    if out:
-                        out.play(pcm)
-                if session:
-                    session.add_segment(en, es, ts, te, pcm)
-                log.info("EN: %s\nES: %s   [translate %.2fs, total %.2fs, sentences waiting: %d]",
-                         en, es, t1 - t0, time.monotonic() - t0, sentence_q.qsize())
-            except Exception:
-                log.exception("Pipeline error on: %s", en)
+    pipe = Pipeline(translate, speak, hub, session, ctl, out, cfilter)
 
-    asr = StreamingASR(on_sentence=lambda t, s, e: sentence_q.put((t, s, e)),
+    asr = StreamingASR(on_sentence=pipe.put,
                        chunk_s=a.asr_chunk, silence_rms=a.silence_rms, control=ctl, session=session)
-    threading.Thread(target=pipeline, daemon=True, name="pipeline").start()
+    pipe.start(stop)
     threading.Thread(target=asr.run, args=(audio_q, stop), daemon=True, name="asr").start()
 
     stream = None
     if a.file:
-        threading.Thread(target=audio_io.feed_file, args=(a.file, audio_q, stop), daemon=True).start()
+        def feed():
+            audio_io.feed_file(a.file, audio_q, stop)
+            if a.exit_when_done:
+                time.sleep(3)
+                while not (audio_q.empty() and pipe.idle()):
+                    time.sleep(0.5)
+                time.sleep(2)
+                log.info("File finished - stopping")
+                os.kill(os.getpid(), signal.SIGTERM)
+        threading.Thread(target=feed, daemon=True).start()
     else:
         chans = [int(c) for c in a.input_channel.split(",")]
         stream = audio_io.start_input(audio_q, dev(a.input_device), chans)
@@ -164,6 +165,18 @@ def main():
         if session:
             session.close()
             log.info("Session saved: %s", session.dir)
+        if a.bench_json:
+            import resource
+            try:
+                import mlx.core as mx
+                peak = mx.get_peak_memory() / 2**30
+            except Exception:
+                peak = None
+            with open(a.bench_json, "w") as f:
+                json.dump({"translator": a.translator, "llm_tier": getattr(translate, "tier", None),
+                           "llm_model": getattr(translate, "model_id", None), "tts": a.tts,
+                           "mlx_peak_gb": peak, "max_rss_gb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**30,
+                           "session": str(session.dir) if session else None, "units": pipe.stats}, f, indent=1)
 
 
 if __name__ == "__main__":
