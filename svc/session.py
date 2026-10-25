@@ -5,6 +5,8 @@ received. Files:
 
   transcript_en.txt   clean English, one segment per line, no timecodes
   transcript_es.txt   clean Spanish, line N = same segment as line N of the English
+  transcript_en_raw.txt / transcript_es_raw.txt   the same lines WITHOUT the explicit-content filter
+                      (the other files, captions and the voice are filtered)
   segments.csv        line, start, end, wall-clock start, speech span, Spanish voice start, EN, ES
   captions_en.srt     the same segments as standard caption files
   captions_es.srt
@@ -73,6 +75,8 @@ class Session:
         (self.dir / "about.txt").write_text(ABOUT, encoding="utf-8")
         self._en = open(self.dir / "transcript_en.txt", "w", encoding="utf-8")
         self._es = open(self.dir / "transcript_es.txt", "w", encoding="utf-8")
+        self._en_raw = open(self.dir / "transcript_en_raw.txt", "w", encoding="utf-8")
+        self._es_raw = open(self.dir / "transcript_es_raw.txt", "w", encoding="utf-8")
         self._seg_f = open(self.dir / "segments.csv", "w", newline="", encoding="utf-8")
         self._seg = csv.writer(self._seg_f)
         self._seg.writerow(["line", "start", "end", "start_wall", "span", "spanish_voice_start", "english", "spanish"])
@@ -149,8 +153,12 @@ class Session:
         return 0
 
     @_safe
-    def add_segment(self, en: str, es: str, t_start: float, t_end: float, voice_pcm: bytes | None) -> None:
+    def add_segment(self, en: str, es: str, t_start: float, t_end: float, voice_pcm: bytes | None,
+                    en_raw: str | None = None, es_raw: str | None = None) -> None:
+        """en / es are the filtered (listener-facing) text; en_raw / es_raw the unfiltered originals."""
         en, es = _one_line(en), _one_line(es)
+        en_raw = _one_line(en_raw) if en_raw is not None else en
+        es_raw = _one_line(es_raw) if es_raw is not None else es
         with self.lock:
             self.n += 1
             voice_start = ""
@@ -163,18 +171,19 @@ class Session:
                 self._stem.writeframes(voice_pcm)
                 self._stem_pos += len(voice_pcm) // 2
             self._en.write(en + "\n"); self._es.write(es + "\n")
+            self._en_raw.write(en_raw + "\n"); self._es_raw.write(es_raw + "\n")
             self._seg.writerow([self.n, tc(t_start), tc(t_end), self.wall(t_start),
                                 self.span_for(t_start), voice_start, en, es])
             cue = f"{self.n}\n{tc(t_start, ',')} --> {tc(max(t_end, t_start + 0.5), ',')}\n"
             self._srt_en.write(cue + en + "\n\n")
             self._srt_es.write(cue + es + "\n\n")
-            for f in (self._en, self._es, self._seg_f, self._srt_en, self._srt_es):
+            for f in (self._en, self._es, self._en_raw, self._es_raw, self._seg_f, self._srt_en, self._srt_es):
                 f.flush()
 
     def close(self) -> None:
         self._stop.set()
         with self.lock:
-            for f in (self._en, self._es, self._seg_f, self._gate_f, self._srt_en, self._srt_es,
+            for f in (self._en, self._es, self._en_raw, self._es_raw, self._seg_f, self._gate_f, self._srt_en, self._srt_es,
                       self._mic, self._stem):
                 try:
                     f.close()
