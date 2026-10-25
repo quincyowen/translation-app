@@ -28,7 +28,7 @@ EN = [
 ES = [
     r"mierd\w*", r"put[oa]s?", r"putaz[oa]s?", r"hijo de puta", r"hijos de puta", r"hijueputa\w*",
     r"pendej\w*", r"cabron\w*", r"chingad\w*", r"ching(?:ar|o|a|as|an|ue|uen)", r"chingon\w*",
-    r"verga\w*", r"vergu\w*", r"cono", r"jod(?:er|ido|ida|idos|idas|ete|anse)", r"carajo",
+    r"verga\w*", r"vergu\w*", r"cono", r"jod(?:er|ete|anse|an)", r"jodid\w*", r"carajo",
     r"culero\w*", r"culer[ao]s?", r"maric[oa]n\w*", r"marica\w*", r"pinche\w*", r"cojon\w*",
     r"huev[oó]n\w*", r"gilipollas", r"malparid\w*", r"mamon\w*", r"pija", r"pijas",
     r"zorra\w*", r"ramera(?:s)?", r"porno\w*", r"maldit[oa] sea",

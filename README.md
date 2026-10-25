@@ -5,10 +5,12 @@ Listens to the English service audio, translates it, speaks Spanish, and sends i
 1. **Dante → Listen Wi-Fi channel 2** (your existing hearing-assist setup), and/or
 2. **A browser page** on phones (`http://<mac-ip>:8080`), no app needed.
 
-Everything runs on the Mac except the optional Claude translator.
+Everything runs on the Mac, offline (the optional Claude translator is the only thing that uses the internet).
+Default chain: Parakeet → local Gemma 3 translator (sized to the Mac's memory) → explicit-content filter →
+Kokoro Spanish voice.
 
 ```
-English audio in → Parakeet (streaming ASR) → sentences → Spanish text → macOS Spanish voice
+English audio in → Parakeet (streaming ASR) → sentences → Gemma 3 (mlx-lm) → filter → Kokoro voice
                                                               ├→ Dante/audio device channel
                                                               └→ phones via web page + captions
 ```
@@ -24,7 +26,8 @@ python main.py --list-devices
 python main.py --list-voices      # Spanish voices installed on this Mac
 ```
 
-Better voices: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices
+Models download on first use (Gemma, Kokoro) into `~/.cache/huggingface`. For macOS `say` voices only:
+better voices: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices
 → download a Spanish (Mexico/Latin America) **Enhanced/Premium** voice, then pass its name to `--voice`.
 
 ## Try it without live audio
@@ -60,7 +63,40 @@ Set the threshold just above room noise and below normal speaking level. `--gate
 keeps the gate open through short pauses. Change the PIN with `--control-pin`; the listener
 page at `/` stays separate.
 
-## Better translation (optional, pay-per-use)
+## Translation and voice (offline)
+
+`--translator llm` (default) runs Gemma 3 locally through mlx-lm. The size is picked from unified memory,
+or forced with `--llm-tier`:
+
+| tier | model | picked when | measured on M1 Max (3.4 min sermon) |
+|---|---|---|---|
+| large | `mlx-community/gemma-3-27b-it-qat-4bit` | ≥ 48 GB | not yet run (this Mac has 32 GB) |
+| medium | `mlx-community/gemma-3-12b-it-qat-4bit` | ≥ 24 GB | 1.2 s / sentence, 11 GB peak with ASR + voice |
+| small | `mlx-community/gemma-3-4b-it-qat-4bit` | otherwise | 0.45 s / sentence, 6.6 GB peak |
+
+The model stays loaded; the instructions (usted/ustedes, RV1960 wording and book names, a.C./d.C., names
+kept, no profanity, + `--glossary`) are pre-computed once into a KV cache, and each sentence is sent with the
+previous two as context. First run downloads the model to the Hugging Face cache (2.5 / 8 / 16 GB).
+`--translator opus` is the old small, literal model; `--llm-model <id>` tries any other mlx-community model.
+
+Voices (`--tts`): **kokoro** (default; `--voice ef_dora` female or `em_alex` male, `--tts-speed`), about 20× faster
+than real time; **voxtral** (`es_female` / `es_male`, most natural, but ~3 GB and too slow to run live next to
+the 12B translator on an M1 Max; licence is non-commercial); **say** (macOS voices, `--voice Paulina`).
+If an mlx-audio voice fails to load the app falls back to `say`. `python main.py --list-voices` lists them all.
+Voice samples to compare: `samples/*.wav` (made by `bench/run2.sh`).
+
+Sentence N+1 is translated while N is spoken. If sentences pile up (slow Mac), waiting ones are translated
+and spoken together instead of falling further behind.
+
+## Explicit-content filter
+
+On by default. English and Spanish word lists, whole-word, accent-insensitive (`svc/content_filter.py`).
+Captions and the default transcript files show `f***`; the voice simply leaves the word out; the translator is
+also told never to add profanity. Scripture words are not filtered (hell, damnation, ass = donkey, ramera,
+Shittim). `--filter-words extra.txt` adds words; `--no-filter` turns it off. Unfiltered text is kept only in
+`transcript_en_raw.txt` / `transcript_es_raw.txt` in the session folder.
+
+## Claude translator (optional, pay-per-use)
 
 ```bash
 export ANTHROPIC_API_KEY=...
@@ -78,6 +114,7 @@ Timecodes are kept **next to** the text, never inside it:
 |---|---|
 | `transcript_en.txt` | clean English, one segment per line, no timecodes |
 | `transcript_es.txt` | clean Spanish; line N is the same segment as line N of the English |
+| `transcript_en_raw.txt`, `transcript_es_raw.txt` | the same lines without the explicit-content filter |
 | `segments.csv` | line, start, end, wall-clock start, speech span, Spanish voice start, English, Spanish |
 | `captions_en.srt`, `captions_es.srt` | the same segments as standard caption files |
 | `gate_log.csv` | each time the speaking mics opened/closed the gate, plus operator marks |
@@ -99,11 +136,11 @@ Timecodes are kept **next to** the text, never inside it:
 ## Tuning
 - `--asr-chunk 1.2`: seconds of audio per recognizer update. If the log warns "ASR is falling behind" (slower Mac), raise it.
 - `--silence-rms 0.004`: raise if room noise keeps it from noticing pauses; lower for quiet mixes.
-- Console shows `translate` and `total` seconds per sentence; watch `sentences waiting` for backlog.
+- Console shows `translate`, `voice` and `total` seconds per sentence and how many EN / ES items are waiting.
+- Slower or 8–16 GB Macs: `--llm-tier small` (auto-picked below 24 GB) and Kokoro keep up comfortably.
 - Phone Wi-Fi must allow device-to-device access to the Mac (turn off client isolation on that SSID).
 
 ## Status
-Written and unit-tested here (sentence segmentation, web hub). The ASR, translation, voice and
-Dante audio paths need a first run on the Mac with real audio, so expect some tuning there.
-
-Later swaps: Piper / MOSS-TTS-Nano / Magpie for the voice (same `text → PCM` shape in `svc/tts.py`).
+Tested on the dev Mac (M1 Max) with a recorded sermon: Parakeet → Gemma 3 → Kokoro runs live with no backlog
+(see `bench/RESULTS.md`). The phone page's lock-screen audio path is tested in desktop Chrome
+(`tests/browser_check.py`) but still needs a check on a real iPhone and Android phone. Dante I/O not yet run.

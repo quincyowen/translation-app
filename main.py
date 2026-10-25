@@ -124,6 +124,24 @@ def main():
     pipe.start(stop)
     threading.Thread(target=asr.run, args=(audio_q, stop), daemon=True, name="asr").start()
 
+    def write_bench():
+        """--bench-json: timings and memory, written by the feeder thread once the file is done."""
+        import resource
+        try:
+            import mlx.core as mx
+            peak = mx.get_peak_memory() / 2**30
+        except Exception:
+            peak = None
+        try:
+            with open(a.bench_json, "w") as f:
+                json.dump({"translator": a.translator, "llm_tier": getattr(translate, "tier", None),
+                           "llm_model": getattr(translate, "model_id", None), "tts": a.tts,
+                           "mlx_peak_gb": peak, "max_rss_gb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**30,
+                           "session": str(session.dir) if session else None, "units": pipe.stats}, f, indent=1)
+            log.info("Benchmark written to %s", a.bench_json)
+        except Exception:
+            log.exception("Could not write %s", a.bench_json)
+
     stream = None
     if a.file:
         def feed():
@@ -133,6 +151,8 @@ def main():
                 while not (audio_q.empty() and pipe.idle()):
                     time.sleep(0.5)
                 time.sleep(2)
+                if a.bench_json:
+                    write_bench()
                 log.info("File finished - stopping")
                 os.kill(os.getpid(), signal.SIGTERM)
         threading.Thread(target=feed, daemon=True).start()
@@ -165,18 +185,7 @@ def main():
         if session:
             session.close()
             log.info("Session saved: %s", session.dir)
-        if a.bench_json:
-            import resource
-            try:
-                import mlx.core as mx
-                peak = mx.get_peak_memory() / 2**30
-            except Exception:
-                peak = None
-            with open(a.bench_json, "w") as f:
-                json.dump({"translator": a.translator, "llm_tier": getattr(translate, "tier", None),
-                           "llm_model": getattr(translate, "model_id", None), "tts": a.tts,
-                           "mlx_peak_gb": peak, "max_rss_gb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**30,
-                           "session": str(session.dir) if session else None, "units": pipe.stats}, f, indent=1)
+
 
 
 if __name__ == "__main__":

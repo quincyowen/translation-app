@@ -28,6 +28,7 @@ for clean in ["El infierno y la condenación", "El asno de Balaam", "Rahab la ra
     assert f.mask(clean) == clean, clean
     assert not f.has(clean), clean
 assert f.has("PUTA")
+assert f.mask("una semana jodidamente dura") == "una semana j********** dura"
 
 # extra word file
 with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as t:

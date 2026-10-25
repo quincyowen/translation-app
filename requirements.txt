@@ -10,3 +10,11 @@ sentencepiece
 sacremoses
 # Only needed for --translator claude
 anthropic
+# Offline LLM translator (default) and voices
+mlx-lm>=0.32
+mlx-audio[tts]>=0.6.1      # Kokoro + Voxtral
+mistral-common[audio]>=1.12  # Voxtral tokenizer (1.9 can't read its tekken.json)
+misaki[en]                 # Kokoro text front end; Spanish goes through espeak-ng (bundled by espeakng-loader)
+phonemizer-fork
+espeakng-loader
+scipy

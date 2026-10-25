@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 sessions/
 .DS_Store
+
+# local artefacts
+samples/
+bench/*.log
+bench/compare.*

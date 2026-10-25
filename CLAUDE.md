@@ -37,8 +37,9 @@ distribution or sale.
 ```
 speaking-mic Dante ch (via DVS) -> audio_io.start_input (mix channels, resample to 16 kHz mono)
    -> asr.StreamingASR (parakeet-mlx streaming; gate zeroes audio when mics are quiet; sentences cut by word timestamps)
-   -> translate (OpusTranslator offline | ClaudeTranslator via API, optional)
-   -> tts.SayTTS (macOS `say`, Spanish voice)  -> PCM int16 mono 22050 Hz
+   -> pipeline.Pipeline: [translate thread] LLMTranslator (Gemma 3, mlx-lm; default) | Opus | Claude
+        -> content_filter (mask for captions/transcripts, omit for voice)
+      -> [voice thread] tts.KokoroTTS (default) | VoxtralTTS | SayTTS  -> PCM int16 mono 22050 Hz
         |-> audio_io.DeviceOutput (DVS tx channel -> Symetrix translator input)
         |-> hub.Hub (aiohttp): WebSocket /ws pushes captions (JSON) + audio (binary PCM) to phones
         '-> session.Session: transcripts, timecodes, gate log, wavs on disk
@@ -46,20 +47,23 @@ speaking-mic Dante ch (via DVS) -> audio_io.start_input (mix channels, resample 
 
 | File | Role |
 |---|---|
-| `main.py` | CLI entry, wires threads: ASR thread, pipeline thread, aiohttp server |
+| `main.py` | CLI entry, wires threads: ASR thread, pipeline (translate + voice threads), aiohttp server |
+| `svc/pipeline.py` | translate N+1 while voicing N; backlog merging (3+ EN waiting → one call; queued ES spoken together; Kokoro waits 0.35 s to join a <4-word sentence) |
+| `svc/content_filter.py` | EN+ES explicit word lists, whole word, accent-folded; `mask` (captions, files) / `omit` (voice) |
 | `svc/asr.py` | Parakeet streaming loop, speech gate, audio clock, sentence timing; `StreamClock` fixes token times |
 | `svc/segmenter.py` | Text → finished sentences with char positions (`split_spans`; `Segmenter` for append-only text) |
 | `svc/control.py` | Gate state (auto / on / off, threshold dBFS, hold time) |
-| `svc/translate.py` | `OpusTranslator` (Helsinki-NLP, offline) and `ClaudeTranslator` (needs ANTHROPIC_API_KEY, glossary file) |
-| `svc/tts.py` | `SayTTS`; swap-in point for Piper / MOSS-TTS-Nano / NVIDIA Magpie (`__call__(text) -> int16 mono PCM bytes`) |
+| `svc/translate.py` | `LLMTranslator` (mlx-lm Gemma 3, tiers by `hw.memsize`, cached prompt prefix trimmed back after each sentence), `OpusTranslator`, `ClaudeTranslator` |
+| `svc/tts.py` | `KokoroTTS` / `VoxtralTTS` (mlx-audio, 24 kHz → 22.05 kHz polyphase), `SayTTS`; `make_tts` falls back to say (`__call__(text) -> int16 mono PCM bytes`) |
 | `svc/audio_io.py` | sounddevice input/output at native device rate with resampling; `--file` test feeder (needs ffmpeg) |
 | `svc/hub.py` | Web server: `/` listener page, `/ws`, `/control` operator page, `/api/state`, `POST /api/control` (PIN via `X-Pin`) |
 | `svc/session.py` | Per-service recording to `sessions/<date_time>/`; failure-safe; optional mirror folder |
-| `static/index.html` | Phone listener page (Web Audio, iOS silent-switch workaround, captions) |
+| `static/index.html` | Phone listener: AudioWorklet ring buffer → MediaStreamDestination → `<audio>.srcObject`, `navigator.audioSession.type="playback"`, Media Session, visibilitychange / statechange recovery, reconnect with backoff + 25 s watchdog (hub pings every 10 s); legacy AudioBuffer path if no worklet |
+| `static/listener-core.js` | Pure JS shared with the Node test: streaming resampler, ring buffer (6 s lag cap), backoff, worklet source |
 | `static/control.html` | Operator page: live meter, threshold slider, Auto/On/Off, "Mark stream start" |
 | `tests/` | See below |
 
-Session outputs: `transcript_en.txt`, `transcript_es.txt` (line N matches), `segments.csv` (start, end, wall clock, speech span,
+Session outputs: `transcript_en.txt`, `transcript_es.txt` (line N matches; filtered), `transcript_en_raw.txt`, `transcript_es_raw.txt` (unfiltered), `segments.csv` (start, end, wall clock, speech span,
 Spanish voice start, EN, ES), `captions_en.srt` / `captions_es.srt`, `gate_log.csv` (open/close + operator marks),
 `speaking_mics.wav` (16 kHz), `spanish_voice.wav` (22.05 kHz, same timeline). Time zero = first audio received.
 
@@ -69,11 +73,27 @@ python main.py --input-device "Dante Virtual Soundcard" --input-channel 1,2 \
                --output-device "Dante Virtual Soundcard" --output-channel 2 \
                --control-pin 1234 --session-dir "<synced folder>"
 ```
-`--translator claude --glossary glossary.txt` for better sermon translation (pay per use). `--file clip.mp3` to test without live audio.
+Defaults: `--translator llm --llm-tier auto --tts kokoro --voice ef_dora`, filter on. `--glossary` works for llm and claude. `--file clip.mp3` to test without live audio.
 `--also-save-to <folder>` mirrors text each minute and everything at the end.
 
 ## Status: what is and is not verified
-Tests (run each file with `.venv/bin/python`): `tests/test_segmenter.py`, `tests/test_control.py`, `tests/smoke_server.py`
+**2026-10-24, branch `offline-quality`:** offline LLM translator, Kokoro/Voxtral voices, two-thread pipeline, explicit
+filter, new phone audio path. Results in `bench/RESULTS.md` (M1 Max 32 GB, sermon clip `~/Movies/My_Clip_7.mp4`, live `--file`):
+medium (Gemma 3 12B) + Kokoro: translate 1.2 s mean / 3.5 max, voice 0.3 s, finished English → Spanish audio ready 1.6 s mean
+(4.3 max), 11 GB MLX peak, no backlog. small (4B): 0.45 s, 0.8 s total, 6.6 GB. Opus + Kokoro: 0.6 s total.
+Voxtral live next to the 12B: RTF 0.71, latency 20-38 s → not for live use on this Mac.
+Translation (tests/translate_check.py, compare in bench/compare.txt): 12B fixes every Opus miss: "las vacas estaban mugiendo",
+"otro Consolador", ustedes throughout (RV quotes in ustedes form), a.C./d.C., "Todos digan: amén", "aún no la han revelado".
+Remaining 12B slips: "Les pediré al Padre" (should be "Yo rogaré"), occasional added "Miren,". 4B is good but makes
+content slips (once rendered "Juan 14" as "capítulo once" and added "otro Consolador" to Matthew 28 before the
+"keep every number" rule); use it only when memory forces it. Opus produced "jodidamente" for "damn" (now filtered); the
+LLMs softened profanity themselves. The 27B tier has not been run (needs ≥ 48 GB).
+Kokoro Spanish goes through espeak-ng (misaki EspeakG2P); its voices download from `prince-canuma/Kokoro-82M` on first use.
+Voxtral needs `mistral-common >= 1.12`. MLX runs ASR, LLM and TTS in three threads concurrently without problems so far.
+Phone page: tested only in headless desktop Chrome (worklet path, `<audio>` playing the MediaStream, reconnect, recovery
+after suspend). Real iOS lock screen / Android background still to be checked.
+
+Tests (run each file with `.venv/bin/python`; `node tests/test_listener_core.js`; optional `tests/browser_check.py` needs playwright): `tests/test_content_filter.py`, `tests/test_pipeline.py`, `tests/test_tiers.py`, `tests/test_segmenter.py`, `tests/test_control.py`, `tests/smoke_server.py`
 (web hub, PIN, control endpoints), `tests/test_session_pipeline.py` (gate → ASR loop → timecodes → all session files, plus
 recognizer word revisions, using a fake windowed recognizer), `tests/test_session_safety.py` (mirror copy, recording failures never raise).
 `tests/asr_check.py <recording>` measures live ASR against an offline transcript (word differences, timecodes, speed); run it
@@ -110,17 +130,19 @@ inconsistent ("dC" vs "antes de Cristo"). The Claude translator is meant to fix 
 playback (iOS and Android), ClaudeTranslator, a full-length service (stream recycling at 5 min).
 
 ## Check next on the Mac
+0. Phone listener on a real iPhone (lock screen, silent switch, Control Center player) and Android; Kokoro voice choice
+   (`samples/*.wav`); 27B tier on a 48 GB+ Mac; a glossary file for Sound Church terms.
 1. ClaudeTranslator on the same sermon (needs `ANTHROPIC_API_KEY`): compare against the Opus-MT misses above.
 2. A 60–90 minute run: memory, backlog, stream recycling.
 3. Possible ASR upgrade if live accuracy matters more: re-transcribe a sliding window with full attention and only send words two
    consecutive passes agree on ("local agreement", as in whisper_streaming), instead of parakeet-mlx's local-attention streaming.
 4. End-to-end latency per sentence (log prints translate and total seconds). Gate hold (1.5 s) plus silence flush (1.2 s) delay the last sentence of a burst.
-5. Spanish voice quality: `python main.py --list-voices`; download an Enhanced/Premium es_MX or es_419 voice.
+5. Spanish voice quality: Kokoro is now the default; compare `samples/*.wav`.
 6. `ClaudeTranslator` default model string `claude-haiku-5-5` and the system prompt: verify the model ID and quality on real sermon text.
 7. Gate threshold (default −44 dBFS) against real SLXD levels; hold time.
 8. Phone listener on iPhone and Android over the Listen/UniFi Wi-Fi: lag skipping (`MAX_LAG` 6 s), reconnects, battery.
 9. Synology Drive behaviour with the two growing `.wav` files (alternative: local `--session-dir` plus `--also-save-to` the synced folder).
-10. TTS runs synchronously in the pipeline thread; if a backlog builds, consider dropping or merging queued sentences.
+10. (Done) Translation and voice now run in separate threads with backlog merging.
 
 ## Open items and ideas
 - Speaker labels (preacher vs MC) from which mic channel was active. Asked, **not yet answered**.
