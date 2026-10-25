@@ -1,23 +1,118 @@
-"""Spanish text-to-speech using the Mac's built-in `say` (offline, no extra install).
+"""Spanish text-to-speech. Every engine is an object with ``__call__(text) -> bytes`` returning raw
+16-bit mono PCM at SAMPLE_RATE (22.05 kHz, what the hub, the Dante output and the session wav expect).
 
-This is the quick-start voice. Piper, MOSS-TTS-Nano or NVIDIA Magpie can replace
-it later by providing another object with the same `__call__(text) -> bytes`.
-Output is raw 16-bit mono PCM at SAMPLE_RATE.
+* ``KokoroTTS``  - Kokoro-82M through mlx-audio (default; tiny, fast on any Apple Silicon Mac, Apache-2.0)
+* ``VoxtralTTS`` - Voxtral-4B TTS through mlx-audio (most natural; ~3 GB; CC BY-NC licence = non-commercial)
+* ``SayTTS``     - macOS `say` (always available fallback)
 """
+import logging
+import re
 import subprocess
 import tempfile
 import wave
 from pathlib import Path
 
+import numpy as np
+
+log = logging.getLogger("tts")
 SAMPLE_RATE = 22050
 
 
+def to_pcm(audio, src_rate: int, dst_rate: int = SAMPLE_RATE, gain: float = 1.0) -> bytes:
+    """float audio at src_rate -> int16 mono PCM bytes at dst_rate (polyphase resampling)."""
+    x = np.asarray(audio, dtype=np.float32).reshape(-1)
+    if src_rate != dst_rate and len(x):
+        from math import gcd
+        from scipy.signal import resample_poly
+        g = gcd(src_rate, dst_rate)
+        x = resample_poly(x, dst_rate // g, src_rate // g).astype(np.float32)
+    x = x * gain
+    peak = float(np.max(np.abs(x))) if len(x) else 0.0
+    if peak > 0.99:
+        x = x * (0.99 / peak)
+    return (x * 32767).astype("<i2").tobytes()
+
+
+def speakable(text: str) -> str:
+    """Small clean-ups so voices read sermon text well."""
+    t = text.replace("a.C.", "antes de Cristo").replace("d.C.", "después de Cristo")
+    t = re.sub(r"[*_#\[\]{}<>]", "", t)
+    return " ".join(t.split())
+
+
+class _MlxAudioTTS:
+    sample_rate = 24000
+    merge_short = True   # pipeline may join very short sentences before speaking them
+
+    def _load(self, model_id):
+        from mlx_audio.tts.utils import load_model
+        log.info("Loading %s ...", model_id)
+        self.model = load_model(model_id)
+        self.sample_rate = getattr(self.model, "sample_rate", self.sample_rate)
+
+    def _chunks(self, text, **kw):
+        for r in self.model.generate(text=text, **kw):
+            yield np.asarray(r.audio, dtype=np.float32), getattr(r, "sample_rate", self.sample_rate)
+
+    def __call__(self, text: str) -> bytes:
+        text = speakable(text)
+        if not text:
+            return b""
+        parts, rate = [], self.sample_rate
+        for a, rate in self._chunks(text, **self.kwargs):
+            parts.append(a)
+        if not parts:
+            return b""
+        return to_pcm(np.concatenate(parts), rate, SAMPLE_RATE, self.gain)
+
+
+def split_for_kokoro(text: str, max_chars: int = 180) -> str:
+    """Kokoro's Spanish (espeak) path does not chunk long input and may truncate it: put each sentence, and
+    each comma-part of a very long sentence, on its own line."""
+    lines = []
+    for sent in re.split(r"(?<=[.!?…;:])\s+", text):
+        while len(sent) > max_chars:
+            cut = sent.rfind(",", 0, max_chars)
+            cut = cut if cut > 40 else sent.rfind(" ", 0, max_chars)
+            if cut <= 0:
+                break
+            lines.append(sent[:cut + 1].strip()); sent = sent[cut + 1:].strip()
+        if sent:
+            lines.append(sent)
+    return "\n".join(lines)
+
+
+class KokoroTTS(_MlxAudioTTS):
+    def _chunks(self, text, **kw):
+        return super()._chunks(split_for_kokoro(text), **kw)
+
+    def __init__(self, voice: str = "ef_dora", speed: float = 1.0, model_id: str = "mlx-community/Kokoro-82M-bf16"):
+        self._load(model_id)
+        self.kwargs = dict(voice=voice, speed=speed, lang_code="e")
+        self.gain = 1.0
+        self("Bienvenidos.")  # warm-up: loads the voice and the Spanish phonemizer
+
+
+class VoxtralTTS(_MlxAudioTTS):
+    def __init__(self, voice: str = "es_female", model_id: str = "mlx-community/Voxtral-4B-TTS-2603-mlx-4bit"):
+        self._load(model_id)
+        self.kwargs = dict(voice=voice)
+        self.gain = 1.0
+        self("Bienvenidos.")
+
+
 class SayTTS:
+    sample_rate = SAMPLE_RATE
+    merge_short = False
+
     def __init__(self, voice: str = "Paulina", rate_wpm: int | None = 185):
         self.voice = voice
         self.rate = rate_wpm
 
     def __call__(self, text: str) -> bytes:
+        text = speakable(text)
+        if not text:
+            return b""
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "s.wav"
             cmd = ["say", "-v", self.voice]
@@ -29,6 +124,21 @@ class SayTTS:
                 return w.readframes(w.getnframes())
 
 
+def make_tts(kind: str, voice: str | None = None, speed: float = 1.0):
+    """kind: kokoro | voxtral | say. Falls back to `say` if an mlx-audio voice can't load."""
+    try:
+        if kind == "kokoro":
+            return KokoroTTS(voice or "ef_dora", speed)
+        if kind == "voxtral":
+            return VoxtralTTS(voice or "es_female")
+    except Exception:
+        log.exception("Could not load the %s voice - falling back to macOS say", kind)
+        return SayTTS()
+    return SayTTS(voice or "Paulina")
+
+
 def list_spanish_voices() -> str:
     res = subprocess.run(["say", "-v", "?"], capture_output=True, text=True)
-    return "\n".join(l for l in res.stdout.splitlines() if " es_" in l)
+    say = "\n".join(l for l in res.stdout.splitlines() if " es_" in l)
+    return ("Kokoro (--tts kokoro): ef_dora (female), em_alex (male), em_santa\n"
+            "Voxtral (--tts voxtral): es_female, es_male\n\nmacOS say (--tts say --voice NAME):\n" + say)
