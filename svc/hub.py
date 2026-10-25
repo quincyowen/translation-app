@@ -61,7 +61,22 @@ class Hub:
         return web.json_response({"listeners": len(self.clients)})
 
     async def _index(self, request):
-        return web.FileResponse(STATIC / "index.html")
+        return web.FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+    async def _core_js(self, request):
+        return web.FileResponse(STATIC / "listener-core.js", headers={"Cache-Control": "no-cache"})
+
+    async def _keepalive(self):
+        """Something every 10 s so phones can tell a dead Wi-Fi connection from a quiet preacher."""
+        while True:
+            await asyncio.sleep(10)
+            await self._broadcast(obj={"type": "ping"})
+
+    async def _on_startup(self, app):
+        app["keepalive"] = asyncio.create_task(self._keepalive())
+
+    async def _on_cleanup(self, app):
+        app["keepalive"].cancel()
 
     async def _control_page(self, request):
         return web.FileResponse(STATIC / "control.html")
@@ -93,10 +108,13 @@ class Hub:
         app = web.Application()
         app.add_routes([
             web.get("/", self._index),
+            web.get("/listener-core.js", self._core_js),
             web.get("/ws", self._ws),
             web.get("/api/status", self._status),
             web.get("/control", self._control_page),
             web.get("/api/state", self._state),
             web.post("/api/control", self._set),
         ])
+        app.on_startup.append(self._on_startup)
+        app.on_cleanup.append(self._on_cleanup)
         return app

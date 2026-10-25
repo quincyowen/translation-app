@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Traducción en vivo</title>
 <style>
   :root { --bg:#10151c; --fg:#f2f5f8; --muted:#9aa7b4; --accent:#3b82f6; }
@@ -13,8 +14,8 @@
   h1 { font-size:1.3rem; margin:0 0 4px; }
   p.sub { margin:0 0 24px; color:var(--muted); text-align:center; }
   button { font:inherit; border:0; border-radius:14px; padding:18px 28px; background:var(--accent); color:#fff; width:100%; max-width:420px; }
-  button.secondary { background:transparent; color:var(--muted); border:1px solid var(--muted); padding:10px 16px; width:auto; font-size:.9rem; }
-  #status { margin:14px 0; color:var(--muted); font-size:.95rem; }
+  button.secondary { background:transparent; color:var(--muted); border:1px solid var(--muted); padding:10px 16px; width:auto; font-size:.9rem; margin:4px; }
+  #status { margin:14px 0; color:var(--muted); font-size:.95rem; text-align:center; }
   #captions { width:100%; max-width:560px; margin-top:12px; }
   #captions div { padding:10px 0; border-top:1px solid color-mix(in srgb, var(--muted) 30%, transparent); }
   #captions div:last-child { font-size:1.25rem; }
@@ -24,21 +25,30 @@
 </head>
 <body>
   <h1>Traducción al español</h1>
-  <p class="sub">Use audífonos. Toque el botón una sola vez.</p>
+  <p class="sub">Use audífonos. Toque el botón una sola vez.<br>Puede bloquear la pantalla; el audio sigue.</p>
   <button id="start">▶ Escuchar en español</button>
   <div id="status"></div>
-  <button id="toggleCaps" class="secondary hidden">Ocultar texto</button>
+  <div><button id="toggleCaps" class="secondary hidden">Ocultar texto</button><button id="resume" class="secondary hidden">🔊 Reanudar audio</button></div>
   <div id="captions"></div>
+  <audio id="player" playsinline></audio>
 
+<script src="/listener-core.js"></script>
 <script>
+// Audio path (survives screen lock / background on iOS 17.4+ and Android Chrome):
+//   WebSocket PCM 22.05 kHz -> resample to the AudioContext rate -> AudioWorklet ring buffer
+//   -> MediaStreamAudioDestinationNode -> <audio>.srcObject  (a real media element the OS keeps playing)
+// plus navigator.audioSession.type = 'playback' (ignores the silent switch, keeps running when locked) and
+// Media Session metadata (lock-screen player). Older browsers fall back to scheduled AudioBuffers.
 const $ = id => document.getElementById(id);
-let ctx, ws, sr = 22050, nextTime = 0, showCaps = true, wake = null;
-const MAX_LAG = 6;          // seconds; if we fall further behind, skip ahead
-const MIN_LEAD = 0.08;
+const { Resampler, pcm16ToFloat, backoff, WORKLET_SRC } = ListenerCore;
+const MAX_LAG = 6, MIN_LEAD = 0.08, WATCHDOG_MS = 25000;
+let ctx, node, dest, ws, sr = 22050, rs, showCaps = true, wake = null, active = false, paused = false;
+let attempt = 0, lastMsg = 0, nextTime = 0, legacy = false, retryTimer = null;
+const player = $('player');
 
-// iPhones mute Web Audio when the silent switch is on; a looping silent
-// <audio> element moves the page into the "playback" category and avoids that.
-function silentLoop() {
+function status(t) { $('status').textContent = t; }
+
+function silentLoop() {   // only for browsers without navigator.audioSession (older iOS): defeats the silent switch
   const n = 800, b = new DataView(new ArrayBuffer(44 + n * 2));
   const s = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
   s(0, 'RIFF'); b.setUint32(4, 36 + n * 2, true); s(8, 'WAVEfmt ');
@@ -49,36 +59,99 @@ function silentLoop() {
   a.loop = true; a.play().catch(() => {});
 }
 
-async function start() {
-  ctx = new (window.AudioContext || window.webkitAudioContext)();
+function mediaSession() {
+  if (!('mediaSession' in navigator)) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: 'Traducción en vivo', artist: 'Sound Church', album: 'Español' });
+    navigator.mediaSession.setActionHandler('play', () => { paused = false; wakeAudio(); });
+    navigator.mediaSession.setActionHandler('pause', () => { paused = true; player.pause(); navigator.mediaSession.playbackState = 'paused'; });
+    navigator.mediaSession.playbackState = 'playing';
+  } catch (e) {}
+}
+
+async function setupAudio() {
+  if (navigator.audioSession) { try { navigator.audioSession.type = 'playback'; } catch (e) {} }
+  else silentLoop();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  try { ctx = new AC({ latencyHint: 'playback' }); } catch (e) { ctx = new AC(); }
   await ctx.resume();
-  silentLoop();
+  rs = new Resampler(sr, ctx.sampleRate);
+  try {
+    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
+    await ctx.audioWorklet.addModule(url);
+    node = new AudioWorkletNode(ctx, 'spanish-player', { numberOfInputs: 0, outputChannelCount: [1] });
+    node.port.onmessage = e => { if (e.data.playing && !paused) status('🔊 En vivo'); };
+  } catch (e) {
+    legacy = true;            // no AudioWorklet: old scheduled-buffer path straight to the speakers
+    return;
+  }
+  let routed = false;
+  if (ctx.createMediaStreamDestination && 'srcObject' in player) {
+    try {
+      dest = ctx.createMediaStreamDestination();
+      node.connect(dest);
+      player.srcObject = dest.stream;
+      await player.play();
+      routed = true;
+    } catch (e) { try { node.disconnect(); } catch (_) {} }
+  }
+  if (!routed) node.connect(ctx.destination);
+  ctx.onstatechange = () => { if (active && !paused && ctx.state !== 'running') setTimeout(wakeAudio, 300); };
+  player.onpause = () => { if (active && !paused) setTimeout(wakeAudio, 300); };
+}
+
+async function wakeAudio() {
+  if (!ctx || paused) return;
+  try { await ctx.resume(); } catch (e) {}
+  if (player.srcObject) { try { await player.play(); } catch (e) { $('resume').classList.remove('hidden'); } }
+  if (ctx.state === 'running') $('resume').classList.add('hidden');
+  else $('resume').classList.remove('hidden');
+  if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+}
+
+async function start() {
+  $('start').disabled = true;
+  active = true;
+  await setupAudio();
+  mediaSession();
   try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
   $('start').classList.add('hidden');
   $('toggleCaps').classList.remove('hidden');
   connect();
+  setInterval(() => {   // watchdog: the server sends something at least every 10 s
+    if (ws && ws.readyState === WebSocket.OPEN && Date.now() - lastMsg > WATCHDOG_MS) { try { ws.close(); } catch (e) {} }
+  }, 5000);
 }
 
 function connect() {
-  $('status').textContent = 'Conectando…';
-  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
-  ws.binaryType = 'arraybuffer';
-  ws.onopen = () => { $('status').textContent = 'Conectado. Esperando la traducción…'; };
-  ws.onclose = () => { $('status').textContent = 'Reconectando…'; setTimeout(connect, 1500); };
-  ws.onmessage = e => {
+  clearTimeout(retryTimer);
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  status(attempt ? 'Reconectando…' : 'Conectando…');
+  const sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+  ws = sock;
+  sock.binaryType = 'arraybuffer';
+  sock.onopen = () => { attempt = 0; lastMsg = Date.now(); status('Conectado. Esperando la traducción…'); };
+  sock.onclose = () => {
+    if (ws !== sock) return;
+    status('Reconectando…');
+    retryTimer = setTimeout(connect, backoff(attempt++));
+  };
+  sock.onerror = () => { try { sock.close(); } catch (e) {} };
+  sock.onmessage = e => {
+    lastMsg = Date.now();
     if (typeof e.data === 'string') {
       const m = JSON.parse(e.data);
-      if (m.type === 'hello') sr = m.sampleRate;
+      if (m.type === 'hello') { sr = m.sampleRate; if (rs) rs.set(sr, ctx.sampleRate); if (node) node.port.postMessage('clear'); }
       if (m.type === 'caption') addCaption(m.es);
-    } else {
+    } else if (!paused) {
       play(e.data);
     }
   };
 }
 
 function play(buf) {
-  const i16 = new Int16Array(buf), f = new Float32Array(i16.length);
-  for (let i = 0; i < i16.length; i++) f[i] = i16[i] / 32768;
+  const f = pcm16ToFloat(buf);
+  if (!legacy) { node.port.postMessage(rs.process(f)); return; }
   const ab = ctx.createBuffer(1, f.length, sr);
   ab.copyToChannel(f, 0);
   const src = ctx.createBufferSource();
@@ -87,7 +160,7 @@ function play(buf) {
   if (nextTime < now + MIN_LEAD || nextTime - now > MAX_LAG) nextTime = now + MIN_LEAD;
   src.start(nextTime);
   nextTime += ab.duration;
-  $('status').textContent = '🔊 En vivo';
+  status('🔊 En vivo');
 }
 
 function addCaption(t) {
@@ -97,14 +170,21 @@ function addCaption(t) {
 }
 
 $('start').onclick = start;
+$('resume').onclick = () => { paused = false; wakeAudio(); };
 $('toggleCaps').onclick = () => {
   showCaps = !showCaps;
   $('captions').classList.toggle('hidden', !showCaps);
   $('toggleCaps').textContent = showCaps ? 'Ocultar texto' : 'Mostrar texto';
 };
-document.addEventListener('visibilitychange', async () => {
-  if (document.visibilityState === 'visible' && ctx) { ctx.resume(); try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {} }
-});
+async function onVisible() {
+  if (!active) return;
+  wakeAudio();
+  if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) { attempt = 0; connect(); }
+  try { if (document.visibilityState === 'visible') wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') onVisible(); });
+window.addEventListener('pageshow', onVisible);
+window.addEventListener('online', () => { if (active) { attempt = 0; connect(); } });
 </script>
 </body>
 </html>

@@ -16,7 +16,9 @@ async def main():
 
     async with aiohttp.ClientSession() as s:
         page = await (await s.get("http://127.0.0.1:18080/")).text()
-        assert "Escuchar en español" in page
+        assert "Escuchar en español" in page and "listener-core.js" in page
+        core = await (await s.get("http://127.0.0.1:18080/listener-core.js")).text()
+        assert "spanish-player" in core
         async with s.ws_connect("http://127.0.0.1:18080/ws") as ws:
             assert (await ws.receive_json())["sampleRate"] == 22050
             await asyncio.sleep(0.1)
