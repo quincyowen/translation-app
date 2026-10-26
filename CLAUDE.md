@@ -95,6 +95,12 @@ phones use the 'buffer' path (ListenerCore.Scheduler: one gapless AudioBufferSou
 MediaStream). 2026-10-25 fix: the old buffer path reset its start time when >6 s behind while earlier chunks were still
 scheduled, so two sentences played at once (Judson heard "two voices" on iPhone). Kokoro Spanish runs longer than the
 English (241 s of voice for the 205 s clip), so phones drift behind and hit the 6 s cap; consider --tts-speed 1.1.
+2026-10-25 (2): phrases were cut off on iPhone: the 6 s catch-up in the buffer path stopped the PLAYING unit and dropped the
+queued one whenever a new unit arrived >6 s behind (Kokoro Spanish ~1.18x the English, so lag reached 25-33 s). Now:
+units always play to the end; the client only cancels whole not-started units past 20 s; reconnect keeps the queue;
+the server paces the voice (pipeline.Pacer: base --tts-speed 1.05 rising to --max-speed 1.25 with backlog, LLM asked
+for shorter renderings past --condense-at 8 s) and trims leading/trailing silence and pauses >0.3 s inside a unit.
+Measured on the clip: max wait 11.7 s, 0 skips, 199.8 s of voice for 205 s of English.
 Phone page: tested only in headless desktop Chrome (worklet path, `<audio>` playing the MediaStream, reconnect, recovery
 after suspend). Real iOS lock screen / Android background still to be checked.
 

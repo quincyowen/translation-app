@@ -33,6 +33,30 @@ def to_pcm(audio, src_rate: int, dst_rate: int = SAMPLE_RATE, gain: float = 1.0)
     return (x * 32767).astype("<i2").tobytes()
 
 
+def trim_silence(x: np.ndarray, rate: int, thresh_db: float = -45.0, pad: float = 0.04, max_gap: float = 0.3):
+    """Cut leading/trailing silence (keeping `pad` s) and shorten pauses inside a unit to at most `max_gap` s."""
+    x = np.asarray(x, dtype=np.float32).reshape(-1)
+    hop = max(1, int(rate * 0.01))
+    n = len(x) // hop
+    if n < 3:
+        return x
+    rms = np.sqrt(np.mean(x[: n * hop].reshape(n, hop) ** 2, axis=1) + 1e-12)
+    loud = 20 * np.log10(rms) > thresh_db
+    if not loud.any():
+        return x[:0]
+    first, last = int(np.argmax(loud)), n - 1 - int(np.argmax(loud[::-1]))
+    keep, gap, pad_f, gap_f = [], 0, int(pad / 0.01), int(max_gap / 0.01)
+    for i in range(max(0, first - pad_f), min(n, last + 1 + pad_f)):
+        if loud[i] or i < first or i > last:
+            gap = 0; keep.append(i)
+        else:
+            gap += 1
+            if gap <= gap_f:
+                keep.append(i)
+    idx = (np.asarray(keep)[:, None] * hop + np.arange(hop)[None, :]).reshape(-1)
+    return x[idx]
+
+
 def speakable(text: str) -> str:
     """Small clean-ups so voices read sermon text well."""
     t = text.replace("a.C.", "antes de Cristo").replace("d.C.", "después de Cristo")
@@ -43,6 +67,7 @@ def speakable(text: str) -> str:
 class _MlxAudioTTS:
     sample_rate = 24000
     merge_short = True   # pipeline may join very short sentences before speaking them
+    adjustable_speed = False
 
     def _load(self, model_id):
         from mlx_audio.tts.utils import load_model
@@ -54,16 +79,19 @@ class _MlxAudioTTS:
         for r in self.model.generate(text=text, **kw):
             yield np.asarray(r.audio, dtype=np.float32), getattr(r, "sample_rate", self.sample_rate)
 
-    def __call__(self, text: str) -> bytes:
+    def __call__(self, text: str, speed: float | None = None) -> bytes:
         text = speakable(text)
         if not text:
             return b""
+        kw = dict(self.kwargs)
+        if speed is not None and self.adjustable_speed:
+            kw["speed"] = speed
         parts, rate = [], self.sample_rate
-        for a, rate in self._chunks(text, **self.kwargs):
+        for a, rate in self._chunks(text, **kw):
             parts.append(a)
         if not parts:
             return b""
-        return to_pcm(np.concatenate(parts), rate, SAMPLE_RATE, self.gain)
+        return to_pcm(trim_silence(np.concatenate(parts), rate), rate, SAMPLE_RATE, self.gain)
 
 
 def split_for_kokoro(text: str, max_chars: int = 180) -> str:
@@ -83,6 +111,8 @@ def split_for_kokoro(text: str, max_chars: int = 180) -> str:
 
 
 class KokoroTTS(_MlxAudioTTS):
+    adjustable_speed = True   # the pipeline raises the speed a little while the voice is behind
+
     def _chunks(self, text, **kw):
         return super()._chunks(split_for_kokoro(text), **kw)
 

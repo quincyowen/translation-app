@@ -7,6 +7,13 @@ voice and vice versa. Backlog control:
 * translator: when 3+ English sentences are waiting, the waiting ones are translated together (one call);
 * voice: Spanish waiting in the queue is spoken in one go, and with voices that like longer input (Kokoro),
   a very short sentence waits up to ``short_wait`` s for the next one and is spoken with it.
+
+Catch-up without ever cutting a phrase: listeners play every unit to the end, back to back, so the only way to stay
+near live is to produce less audio. ``Pacer`` tracks how much Spanish is queued but not yet played
+(``backlog`` = when the last unit will finish at real-time playback, minus now) and raises the voice speed gradually
+(up to ``max_speed``, default 1.25) while behind, easing back to the base speed once caught up. Past
+``condense_at`` seconds of backlog the LLM translator is asked for a shorter rendering. The TTS also trims
+leading/trailing silence and shortens long pauses inside each unit.
 """
 import logging
 import queue
@@ -28,9 +35,29 @@ def _drain(q, limit):
     return items
 
 
+class Pacer:
+    """Voice speed from backlog: base speed at <= low s behind, max_speed at >= high s, changing by at most
+    `step` per unit so the voice never jumps audibly."""
+
+    def __init__(self, base: float = 1.0, max_speed: float = 1.25, low: float = 1.0, high: float = 6.0,
+                 step: float = 0.05):
+        self.base, self.max, self.low, self.high, self.step = base, max(base, max_speed), low, high, step
+        self.speed = base
+
+    def update(self, backlog: float) -> float:
+        frac = min(1.0, max(0.0, (backlog - self.low) / (self.high - self.low)))
+        target = self.base + (self.max - self.base) * frac
+        if target > self.speed:
+            self.speed = min(target, self.speed + self.step)
+        else:
+            self.speed = max(target, self.speed - self.step / 2)
+        return round(self.speed, 3)
+
+
 class Pipeline:
     def __init__(self, translate, speak=None, hub=None, session=None, control=None, out=None, cfilter=None,
-                 short_words: int = 4, short_wait: float = 0.35, merge_at: int = 3):
+                 short_words: int = 4, short_wait: float = 0.35, merge_at: int = 3,
+                 base_speed: float = 1.0, max_speed: float = 1.25, condense_at: float = 8.0, rate: int = 22050):
         self.translate, self.speak, self.hub, self.session = translate, speak, hub, session
         self.ctl, self.out = control, out
         self.f = cfilter or NoFilter()
@@ -40,6 +67,14 @@ class Pipeline:
         self.history: list[str] = []
         self.stats: list[dict] = []   # one per spoken unit (benchmarks)
         self.done = threading.Event()
+        self.pacer = Pacer(base_speed, max_speed)
+        self.condense_at = condense_at
+        self.rate = rate
+        self.play_end = 0.0          # monotonic time the last sent unit finishes at real-time playback
+
+    def backlog(self, now: float | None = None) -> float:
+        now = time.monotonic() if now is None else now
+        return max(0.0, self.play_end - now)
 
     def put(self, en, ts, te):
         self.sentence_q.put((en, ts, te, time.monotonic()))
@@ -75,6 +110,8 @@ class Pipeline:
                 en = " ".join(b[0] for b in batch)
                 ts, te, t_in = batch[0][1], batch[-1][2], batch[0][3]
                 t0 = time.monotonic()
+                if hasattr(self.translate, "concise"):
+                    self.translate.concise = self.backlog(t0) > self.condense_at
                 es = self.translate(en, self.history[-2:])
                 t_tr = time.monotonic() - t0
                 self.history.append(en)
@@ -111,12 +148,20 @@ class Pipeline:
                 self._vbusy = False
 
     def _emit(self, items):
-        pcm, t_tts = None, 0.0
+        pcm, t_tts, speed = None, 0.0, self.pacer.speed
+        wait = self.backlog()   # how long this unit waits behind earlier Spanish before it can start
         text = " ".join(i["voice"] for i in items if i["voice"])
         if self.speak is not None and text:
             t0 = time.monotonic()
-            pcm = self.speak(text)
+            speed = self.pacer.update(wait)
+            if getattr(self.speak, "adjustable_speed", False):
+                pcm = self.speak(text, speed=speed)
+            else:
+                pcm = self.speak(text)
             t_tts = time.monotonic() - t0
+            if pcm:
+                now = time.monotonic()
+                self.play_end = max(now, self.play_end) + len(pcm) / 2 / self.rate
             if pcm:
                 if self.hub:
                     self.hub.publish_audio(pcm)
@@ -127,9 +172,11 @@ class Pipeline:
             if self.session:
                 self.session.add_segment(i["en"], i["es"], i["ts"], i["te"], pcm if k == 0 else None,
                                          en_raw=i["en_raw"], es_raw=i["es_raw"])
-            log.info("EN: %s\nES: %s   [translate %.2fs, voice %.2fs, total %.2fs, waiting: %d EN / %d ES]",
+            log.info("EN: %s\nES: %s   [translate %.2fs, voice %.2fs, total %.2fs, waiting: %d EN / %d ES, "
+                     "voice backlog %.1fs, speed %.2f]",
                      i["en"], i["es"], i["t_translate"], t_tts if k == 0 else 0.0, now - i["t_in"],
-                     self.sentence_q.qsize(), self.voice_q.qsize())
+                     self.sentence_q.qsize(), self.voice_q.qsize(), self.backlog(now), speed)
         self.stats.append(dict(n=len(items), translate=[i["t_translate"] for i in items], tts=t_tts,
                                audio_s=(len(pcm) / 2 / 22050) if pcm else 0.0,
-                               total=[now - i["t_in"] for i in items], chars=len(text)))
+                               total=[now - i["t_in"] for i in items], chars=len(text),
+                               speed=speed, wait=wait, backlog=self.backlog(now)))

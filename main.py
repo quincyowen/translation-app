@@ -41,7 +41,12 @@ def parse():
                         "licence), say (macOS voices)")
     p.add_argument("--voice", help="voice name: kokoro ef_dora/em_alex, voxtral es_female/es_male, or a macOS voice "
                                    "(see --list-voices)")
-    p.add_argument("--tts-speed", type=float, default=1.0, help="Kokoro speaking speed (1.0 = normal)")
+    p.add_argument("--tts-speed", type=float, default=1.05,
+                   help="Kokoro base speaking speed (default 1.05); raised automatically while the voice is behind")
+    p.add_argument("--max-speed", type=float, default=1.25,
+                   help="highest speed the catch-up may use (Kokoro); set equal to --tts-speed to disable")
+    p.add_argument("--condense-at", type=float, default=8.0,
+                   help="seconds of queued Spanish after which the LLM is asked for shorter translations")
     p.add_argument("--translator", choices=["llm", "opus", "claude"], default="llm",
                    help="llm = offline local Gemma 3 (default); opus = offline, small, literal; "
                         "claude = API, needs ANTHROPIC_API_KEY")
@@ -117,7 +122,8 @@ def main():
     if a.output_device and speak:
         out = audio_io.DeviceOutput(tts_mod.SAMPLE_RATE, dev(a.output_device), a.output_channel)
 
-    pipe = Pipeline(translate, speak, hub, session, ctl, out, cfilter)
+    pipe = Pipeline(translate, speak, hub, session, ctl, out, cfilter, base_speed=a.tts_speed,
+                    max_speed=a.max_speed, condense_at=a.condense_at, rate=tts_mod.SAMPLE_RATE)
 
     asr = StreamingASR(on_sentence=pipe.put,
                        chunk_s=a.asr_chunk, silence_rms=a.silence_rms, control=ctl, session=session)

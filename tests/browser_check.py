@@ -90,6 +90,8 @@ async def check(b, url, expect):
         iv = sorted((r["start"], min(r["start"] + r["dur"], max(r["start"], r.get("stopAt", 1e9)))) for r in recs)
         iv = [x for x in iv if x[1] > x[0] + 1e-6]
         over = sum(1 for (a0, a1), (b0, b1) in zip(iv, iv[1:]) if b0 < a1 - 1e-4)
+        cut = sum(1 for r in recs if "stopAt" in r and r["start"] + 1e-3 < r["stopAt"] < r["start"] + r["dur"] - 1e-3)
+        assert cut == 0, f"{cut} phrases stopped while playing"
         print(url, f"{len(recs)} chunks scheduled, overlaps: {over}, lag skips: {st2['skips']}")
         assert over == 0 and len(recs) > 20
     await page.close()

@@ -115,7 +115,12 @@ Rules:
 MARK = "\u0000VARIABLE\u0000"
 
 
+CONCISE = ("\n\n(The Spanish voice is running behind: give a shorter, condensed translation that keeps the full "
+           "meaning; drop filler words and repetitions.)")
+
+
 class LLMTranslator:
+    concise = False   # set by the pipeline while the voice is far behind
     """Offline translation with a local instruction model through mlx-lm.
 
     The model stays loaded. The fixed instructions (+ glossary) are pre-computed once into a KV cache; each
@@ -170,6 +175,8 @@ class LLMTranslator:
         from mlx_lm.generate import generate_step
         ctx = "\n".join(history[-2:]) if history else "(start of the sermon)"
         user = f"Earlier sentences (context only):\n{ctx}\n\nNew sentence to translate:\n{en}"
+        if self.concise:
+            user += CONCISE
         toks = self.tok.encode(user + self.suffix_tmpl, add_special_tokens=False)
         self.prompt_tokens = len(toks)
         out = []

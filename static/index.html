@@ -161,7 +161,7 @@ function connect() {
       const m = JSON.parse(e.data);
       if (m.type === 'hello') {
         sr = m.sampleRate; if (rs) rs.set(sr, ctx.sampleRate);
-        if (node) node.port.postMessage('clear'); if (sched) sched.clear();
+        // keep whatever is queued: the server never resends, so dropping here would lose phrases
       }
       if (m.type === 'caption') addCaption(m.es);
     } else if (!paused) {

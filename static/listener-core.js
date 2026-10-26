@@ -31,33 +31,27 @@
     return f;
   }
 
-  // Ring buffer used inside the AudioWorklet. Keeps latency bounded: if more than maxLag seconds are
-  // queued (phone was suspended, network burst) it skips ahead to keepLag seconds.
-  class Ring {
-    constructor(rate, maxLag = 6, keepLag = 0.5) {
-      this.rate = rate; this.buf = new Float32Array(Math.ceil(rate * (maxLag + 4)));
-      this.r = 0; this.w = 0; this.size = 0; this.maxLag = maxLag; this.keepLag = keepLag; this.skipped = 0;
-    }
-    queued() { return this.size / this.rate; }
+  // Sentence queue used inside the AudioWorklet. Each pushed Float32Array is one whole Spanish unit (sentence).
+  // Units always play to the end, back to back. Only if more than maxLag seconds are waiting are whole units that
+  // have NOT started yet dropped (oldest first); the one playing is never cut.
+  class UnitQueue {
+    constructor(rate, maxLag = 20) { this.rate = rate; this.maxLag = maxLag; this.units = []; this.pos = 0; this.skipped = 0; }
+    queued() { let n = -this.pos; for (const u of this.units) n += u.length; return Math.max(0, n) / this.rate; }
     push(f) {
-      for (let i = 0; i < f.length; i++) {
-        if (this.size === this.buf.length) { this.r = (this.r + 1) % this.buf.length; this.size--; this.skipped++; }
-        this.buf[this.w] = f[i]; this.w = (this.w + 1) % this.buf.length; this.size++;
-      }
-      if (this.queued() > this.maxLag) {
-        const drop = this.size - Math.round(this.keepLag * this.rate);
-        this.r = (this.r + drop) % this.buf.length; this.size -= drop; this.skipped += drop;
-      }
+      this.units.push(f);
+      while (this.units.length > 2 && this.queued() > this.maxLag) { this.units.splice(1, 1); this.skipped++; }
     }
-    pull(out) {                           // fills `out`, silence when empty; returns samples of real audio
+    pull(out) {
       let n = 0;
-      for (; n < out.length && this.size > 0; n++) {
-        out[n] = this.buf[this.r]; this.r = (this.r + 1) % this.buf.length; this.size--;
+      while (n < out.length && this.units.length) {
+        const u = this.units[0], k = Math.min(out.length - n, u.length - this.pos);
+        out.set(u.subarray(this.pos, this.pos + k), n); n += k; this.pos += k;
+        if (this.pos >= u.length) { this.units.shift(); this.pos = 0; }
       }
-      for (let i = n; i < out.length; i++) out[i] = 0;
+      out.fill(0, n);
       return n;
     }
-    clear() { this.r = this.w = this.size = 0; }
+    clear() { if (this.units.length > 1) { this.skipped += this.units.length - 1; this.units.length = 1; } }  // keep the playing one
   }
 
   // Reconnect delay: 0.5 s, 1, 2, 4 ... capped at 10 s, with jitter so 200 phones don't reconnect in lockstep.
@@ -68,10 +62,10 @@
 
   // Source of the AudioWorkletProcessor (loaded through a Blob URL). Ring is inlined.
   const WORKLET_SRC = `
-const Ring = ${Ring.toString()};
+const UnitQueue = ${UnitQueue.toString()};
 class SpanishPlayer extends AudioWorkletProcessor {
   constructor() {
-    super(); this.ring = new Ring(sampleRate); this.playing = false; this.t = 0;
+    super(); this.ring = new UnitQueue(sampleRate); this.playing = false; this.t = 0;
     this.port.onmessage = e => {
       if (e.data === 'clear') { this.ring.clear(); return; }
       this.ring.push(e.data);
@@ -91,31 +85,44 @@ class SpanishPlayer extends AudioWorkletProcessor {
 registerProcessor('spanish-player', SpanishPlayer);
 `;
 
-  // Single gapless timeline of AudioBufferSourceNodes, used when AudioWorklet is unavailable (plain-http pages
-  // are not a secure context, so phones on http://<mac-ip>:8080 always take this path). Chunks are only ever
-  // appended after the last one; if the queue grows past maxLag, everything still pending is STOPPED before the
-  // timeline restarts, so two chunks never sound at the same time.
+  // Single gapless timeline of AudioBufferSourceNodes, one per Spanish unit, used when AudioWorklet is unavailable
+  // (plain-http pages are not a secure context, so phones on http://<mac-ip>:8080 always take this path).
+  // Units are only ever appended after the last one and ALWAYS play to the end. The server keeps the backlog small
+  // (adaptive voice speed); only if more than maxLag seconds are queued are whole units that have not started yet
+  // cancelled. A unit that is playing is never stopped.
   class Scheduler {
-    constructor(ctx, out, maxLag = 6, lead = 0.08) {
+    constructor(ctx, out, maxLag = 20, lead = 0.08) {
       this.ctx = ctx; this.out = out; this.maxLag = maxLag; this.lead = lead;
       this.next = 0; this.live = []; this.skips = 0;
     }
     queued() { return Math.max(0, this.next - this.ctx.currentTime); }
-    clear() {
-      for (const x of this.live) { try { x.src.stop(); } catch (e) {} }
+    _prune(now) { this.live = this.live.filter(x => x.end > now && !x.cancelled); }
+    dropPending() {                       // cancel units that have not started; keep the one playing
+      const now = this.ctx.currentTime;
+      this._prune(now);
+      let end = now;
+      for (const x of this.live) {
+        if (x.start > now + 0.01) { x.cancelled = true; try { x.src.stop(); } catch (e) {} this.skips++; }
+        else end = Math.max(end, x.end);
+      }
+      this._prune(now);
+      this.next = end;
+    }
+    clear() {                             // user pause: silence everything
+      for (const x of this.live) { x.cancelled = true; try { x.src.stop(); } catch (e) {} }
       this.live = []; this.next = 0;
     }
     play(f32, rate) {
       const now = this.ctx.currentTime;
-      this.live = this.live.filter(x => x.end > now);
-      if (this.next - now > this.maxLag) { this.clear(); this.skips++; }
+      this._prune(now);
+      if (this.next - now > this.maxLag) this.dropPending();
       if (this.next < now + this.lead) this.next = now + this.lead;
       const ab = this.ctx.createBuffer(1, f32.length, rate);
       ab.copyToChannel(f32, 0);
       const src = this.ctx.createBufferSource();
       src.buffer = ab; src.connect(this.out);
       src.start(this.next);
-      const item = { src, start: this.next, end: this.next + ab.duration };
+      const item = { src, start: this.next, end: this.next + ab.duration, cancelled: false };
       src.onended = () => { this.live = this.live.filter(x => x !== item); };
       this.live.push(item);
       this.next = item.end;
@@ -123,6 +130,6 @@ registerProcessor('spanish-player', SpanishPlayer);
     }
   }
 
-  const api = { Resampler, pcm16ToFloat, Ring, Scheduler, backoff, WORKLET_SRC };
+  const api = { Resampler, pcm16ToFloat, UnitQueue, Scheduler, backoff, WORKLET_SRC };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ListenerCore = api;
 })(typeof self !== 'undefined' ? self : this);
