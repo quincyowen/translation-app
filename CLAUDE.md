@@ -90,6 +90,11 @@ content slips (once rendered "Juan 14" as "capítulo once" and added "otro Conso
 LLMs softened profanity themselves. The 27B tier has not been run (needs ≥ 48 GB).
 Kokoro Spanish goes through espeak-ng (misaki EspeakG2P); its voices download from `prince-canuma/Kokoro-82M` on first use.
 Voxtral needs `mistral-common >= 1.12`. MLX runs ASR, LLM and TTS in three threads concurrently without problems so far.
+Phone page over plain http://<mac-ip> is NOT a secure context, so AudioWorklet (and wakeLock) are unavailable there and
+phones use the 'buffer' path (ListenerCore.Scheduler: one gapless AudioBufferSource timeline into the same <audio>
+MediaStream). 2026-10-25 fix: the old buffer path reset its start time when >6 s behind while earlier chunks were still
+scheduled, so two sentences played at once (Judson heard "two voices" on iPhone). Kokoro Spanish runs longer than the
+English (241 s of voice for the 205 s clip), so phones drift behind and hit the 6 s cap; consider --tts-speed 1.1.
 Phone page: tested only in headless desktop Chrome (worklet path, `<audio>` playing the MediaStream, reconnect, recovery
 after suspend). Real iOS lock screen / Android background still to be checked.
 

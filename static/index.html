@@ -34,17 +34,22 @@
 
 <script src="/listener-core.js"></script>
 <script>
-// Audio path (survives screen lock / background on iOS 17.4+ and Android Chrome):
-//   WebSocket PCM 22.05 kHz -> resample to the AudioContext rate -> AudioWorklet ring buffer
-//   -> MediaStreamAudioDestinationNode -> <audio>.srcObject  (a real media element the OS keeps playing)
-// plus navigator.audioSession.type = 'playback' (ignores the silent switch, keeps running when locked) and
-// Media Session metadata (lock-screen player). Older browsers fall back to scheduled AudioBuffers.
+// Audio path. Exactly ONE playback path is ever active (`mode`):
+//   'worklet' (secure context: https or localhost): resample -> AudioWorklet ring buffer
+//   'buffer'  (plain http, which is what phones on http://<mac-ip>:8080 get - AudioWorklet is secure-context only):
+//             one gapless AudioBufferSource timeline (ListenerCore.Scheduler)
+// Either path feeds `out`: a MediaStreamAudioDestinationNode played by <audio>.srcObject (keeps playing with the
+// screen locked), or ctx.destination if the <audio> element can't play it. Plus navigator.audioSession.type =
+// 'playback' (iOS 17.4+) and Media Session metadata. Only the newest WebSocket may feed audio.
 const $ = id => document.getElementById(id);
-const { Resampler, pcm16ToFloat, backoff, WORKLET_SRC } = ListenerCore;
-const MAX_LAG = 6, MIN_LEAD = 0.08, WATCHDOG_MS = 25000;
-let ctx, node, dest, ws, sr = 22050, rs, showCaps = true, wake = null, active = false, paused = false;
-let attempt = 0, lastMsg = 0, nextTime = 0, legacy = false, retryTimer = null;
+const { Resampler, pcm16ToFloat, Scheduler, backoff, WORKLET_SRC } = ListenerCore;
+const WATCHDOG_MS = 25000;
+let ctx, node, sched, out, ws, sr = 22050, rs, showCaps = true, wake = null, active = false, paused = false;
+let mode = null, routed = false, attempt = 0, lastMsg = 0, retryTimer = null;
 const player = $('player');
+window.__listener = () => ({ mode, routed, sockets: openSockets.size, ctx: ctx && ctx.state, paused: player.paused,
+                             skips: sched ? sched.skips : 0, live: sched ? sched.live.length : 0 });
+const openSockets = new Set();
 
 function status(t) { $('status').textContent = t; }
 
@@ -64,52 +69,61 @@ function mediaSession() {
   try {
     navigator.mediaSession.metadata = new MediaMetadata({ title: 'Traducción en vivo', artist: 'Sound Church', album: 'Español' });
     navigator.mediaSession.setActionHandler('play', () => { paused = false; wakeAudio(); });
-    navigator.mediaSession.setActionHandler('pause', () => { paused = true; player.pause(); navigator.mediaSession.playbackState = 'paused'; });
+    navigator.mediaSession.setActionHandler('pause', () => {
+      paused = true; player.pause(); if (sched) sched.clear(); if (node) node.port.postMessage('clear');
+      navigator.mediaSession.playbackState = 'paused';
+    });
     navigator.mediaSession.playbackState = 'playing';
   } catch (e) {}
 }
 
 async function setupAudio() {
+  if (mode) return;                         // never build a second path
   if (navigator.audioSession) { try { navigator.audioSession.type = 'playback'; } catch (e) {} }
   else silentLoop();
   const AC = window.AudioContext || window.webkitAudioContext;
   try { ctx = new AC({ latencyHint: 'playback' }); } catch (e) { ctx = new AC(); }
-  await ctx.resume();
-  rs = new Resampler(sr, ctx.sampleRate);
-  try {
-    const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
-    await ctx.audioWorklet.addModule(url);
-    node = new AudioWorkletNode(ctx, 'spanish-player', { numberOfInputs: 0, outputChannelCount: [1] });
-    node.port.onmessage = e => { if (e.data.playing && !paused) status('🔊 En vivo'); };
-  } catch (e) {
-    legacy = true;            // no AudioWorklet: old scheduled-buffer path straight to the speakers
-    return;
-  }
-  let routed = false;
+  // Start the <audio> element inside the tap (before any await) so iOS counts it as user-initiated.
+  let playing = null;
   if (ctx.createMediaStreamDestination && 'srcObject' in player) {
     try {
-      dest = ctx.createMediaStreamDestination();
-      node.connect(dest);
+      const dest = ctx.createMediaStreamDestination();
       player.srcObject = dest.stream;
-      await player.play();
-      routed = true;
-    } catch (e) { try { node.disconnect(); } catch (_) {} }
+      playing = player.play().then(() => dest, () => null);
+    } catch (e) { playing = null; }
   }
-  if (!routed) node.connect(ctx.destination);
+  await ctx.resume();
+  const dest = playing ? await playing : null;
+  routed = !!dest;
+  if (!dest) { player.removeAttribute('src'); player.srcObject = null; }
+  out = dest || ctx.destination;
+  rs = new Resampler(sr, ctx.sampleRate);
+  if (window.isSecureContext && ctx.audioWorklet) {
+    try {
+      const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'application/javascript' }));
+      await ctx.audioWorklet.addModule(url);
+      node = new AudioWorkletNode(ctx, 'spanish-player', { numberOfInputs: 0, outputChannelCount: [1] });
+      node.port.onmessage = e => { if (e.data.playing && !paused) status('🔊 En vivo'); };
+      node.connect(out);
+      mode = 'worklet';
+    } catch (e) { node = null; }
+  }
+  if (!mode) { sched = new Scheduler(ctx, out); mode = 'buffer'; }
   ctx.onstatechange = () => { if (active && !paused && ctx.state !== 'running') setTimeout(wakeAudio, 300); };
-  player.onpause = () => { if (active && !paused) setTimeout(wakeAudio, 300); };
+  player.onpause = () => { if (active && !paused && routed) setTimeout(wakeAudio, 300); };
 }
 
 async function wakeAudio() {
   if (!ctx || paused) return;
   try { await ctx.resume(); } catch (e) {}
-  if (player.srcObject) { try { await player.play(); } catch (e) { $('resume').classList.remove('hidden'); } }
+  if (routed) { try { await player.play(); } catch (e) { $('resume').classList.remove('hidden'); } }
   if (ctx.state === 'running') $('resume').classList.add('hidden');
   else $('resume').classList.remove('hidden');
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
 }
 
 async function start() {
+  if (active) return;
   $('start').disabled = true;
   active = true;
   await setupAudio();
@@ -126,22 +140,29 @@ async function start() {
 function connect() {
   clearTimeout(retryTimer);
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  for (const old of openSockets) { try { old.close(); } catch (e) {} }   // a CLOSING socket can still deliver data
   status(attempt ? 'Reconectando…' : 'Conectando…');
   const sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
   ws = sock;
+  openSockets.add(sock);
   sock.binaryType = 'arraybuffer';
-  sock.onopen = () => { attempt = 0; lastMsg = Date.now(); status('Conectado. Esperando la traducción…'); };
+  sock.onopen = () => { if (ws !== sock) return; attempt = 0; lastMsg = Date.now(); status('Conectado. Esperando la traducción…'); };
   sock.onclose = () => {
+    openSockets.delete(sock);
     if (ws !== sock) return;
     status('Reconectando…');
     retryTimer = setTimeout(connect, backoff(attempt++));
   };
   sock.onerror = () => { try { sock.close(); } catch (e) {} };
   sock.onmessage = e => {
+    if (ws !== sock) return;               // only the current socket may play or caption
     lastMsg = Date.now();
     if (typeof e.data === 'string') {
       const m = JSON.parse(e.data);
-      if (m.type === 'hello') { sr = m.sampleRate; if (rs) rs.set(sr, ctx.sampleRate); if (node) node.port.postMessage('clear'); }
+      if (m.type === 'hello') {
+        sr = m.sampleRate; if (rs) rs.set(sr, ctx.sampleRate);
+        if (node) node.port.postMessage('clear'); if (sched) sched.clear();
+      }
       if (m.type === 'caption') addCaption(m.es);
     } else if (!paused) {
       play(e.data);
@@ -151,15 +172,8 @@ function connect() {
 
 function play(buf) {
   const f = pcm16ToFloat(buf);
-  if (!legacy) { node.port.postMessage(rs.process(f)); return; }
-  const ab = ctx.createBuffer(1, f.length, sr);
-  ab.copyToChannel(f, 0);
-  const src = ctx.createBufferSource();
-  src.buffer = ab; src.connect(ctx.destination);
-  const now = ctx.currentTime;
-  if (nextTime < now + MIN_LEAD || nextTime - now > MAX_LAG) nextTime = now + MIN_LEAD;
-  src.start(nextTime);
-  nextTime += ab.duration;
+  if (mode === 'worklet') { node.port.postMessage(rs.process(f)); return; }
+  sched.play(f, sr);
   status('🔊 En vivo');
 }
 

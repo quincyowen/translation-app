@@ -36,3 +36,31 @@ const P = registered[1], p = new P(); p.port.onmessage({ data: new Float32Array(
 const o = [[new Float32Array(128), new Float32Array(128)]]; p.process([], o);
 assert(o[0][0][0] === 0.25 && o[0][1][127] === 0.25);
 console.log('listener core ok');
+
+// 6) Scheduler (plain-http phones): one gapless timeline, never two chunks at once - regression for
+//    "two Spanish voices at once" (old code reset the start time past 6 s of lag while earlier chunks still played)
+{
+  const { Scheduler } = require('../static/listener-core.js');
+  const srcs = [];
+  const ctx = { currentTime: 0,
+    createBuffer: (ch, n, rate) => ({ duration: n / rate, copyToChannel() {} }),
+    createBufferSource: () => { const s = { connect() {}, start(t) { s.t0 = t; }, stop() { s.stopAt = ctx.currentTime; } }; srcs.push(s); return s; } };
+  const sch = new Scheduler(ctx, {}, 6, 0.08);
+  const sec = n => new Float32Array(Math.round(22050 * n));
+  // sentences of 2-8 s arriving faster than they can be spoken, the way a slow phone or a burst after unlock sees them
+  for (let k = 0; k < 40; k++) { sch.play(sec(2 + (k % 4) * 2), 22050); ctx.currentTime += 1.3; }
+  const items = srcs.map((s, i) => ({ start: s.t0, stopAt: s.stopAt }));
+  // reconstruct durations from the scheduler's own bookkeeping
+  let prevEnd = -1, overlaps = 0;
+  const durs = []; for (let k = 0; k < 40; k++) durs.push(2 + (k % 4) * 2);
+  const audible = items.map((x, i) => {
+    let end = x.start + durs[i];
+    if (x.stopAt !== undefined) end = Math.min(end, Math.max(x.start, x.stopAt));
+    return [x.start, end];
+  }).filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]);
+  for (const [a, b] of audible) { if (a < prevEnd - 1e-9) overlaps++; prevEnd = Math.max(prevEnd, b); }
+  assert.strictEqual(overlaps, 0, 'two chunks audible at the same time');
+  assert(sch.skips > 0, 'lag cap should have triggered');
+  assert(sch.queued() <= 6 + 8, 'lag stays bounded');
+  console.log('scheduler ok: no overlap,', sch.skips, 'lag skips');
+}

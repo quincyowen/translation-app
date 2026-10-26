@@ -91,6 +91,38 @@ class SpanishPlayer extends AudioWorkletProcessor {
 registerProcessor('spanish-player', SpanishPlayer);
 `;
 
-  const api = { Resampler, pcm16ToFloat, Ring, backoff, WORKLET_SRC };
+  // Single gapless timeline of AudioBufferSourceNodes, used when AudioWorklet is unavailable (plain-http pages
+  // are not a secure context, so phones on http://<mac-ip>:8080 always take this path). Chunks are only ever
+  // appended after the last one; if the queue grows past maxLag, everything still pending is STOPPED before the
+  // timeline restarts, so two chunks never sound at the same time.
+  class Scheduler {
+    constructor(ctx, out, maxLag = 6, lead = 0.08) {
+      this.ctx = ctx; this.out = out; this.maxLag = maxLag; this.lead = lead;
+      this.next = 0; this.live = []; this.skips = 0;
+    }
+    queued() { return Math.max(0, this.next - this.ctx.currentTime); }
+    clear() {
+      for (const x of this.live) { try { x.src.stop(); } catch (e) {} }
+      this.live = []; this.next = 0;
+    }
+    play(f32, rate) {
+      const now = this.ctx.currentTime;
+      this.live = this.live.filter(x => x.end > now);
+      if (this.next - now > this.maxLag) { this.clear(); this.skips++; }
+      if (this.next < now + this.lead) this.next = now + this.lead;
+      const ab = this.ctx.createBuffer(1, f32.length, rate);
+      ab.copyToChannel(f32, 0);
+      const src = this.ctx.createBufferSource();
+      src.buffer = ab; src.connect(this.out);
+      src.start(this.next);
+      const item = { src, start: this.next, end: this.next + ab.duration };
+      src.onended = () => { this.live = this.live.filter(x => x !== item); };
+      this.live.push(item);
+      this.next = item.end;
+      return item;
+    }
+  }
+
+  const api = { Resampler, pcm16ToFloat, Ring, Scheduler, backoff, WORKLET_SRC };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ListenerCore = api;
 })(typeof self !== 'undefined' ? self : this);
