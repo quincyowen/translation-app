@@ -51,7 +51,11 @@ def parse():
                    help="llm = offline local Gemma 3 (default); opus = offline, small, literal; "
                         "claude = API, needs ANTHROPIC_API_KEY")
     p.add_argument("--llm-tier", choices=["auto", "large", "medium", "small"], default="auto",
-                   help="local model size; auto picks by unified memory (>=48 GB 27B, >=24 GB 12B, else 4B)")
+                   help="local model size; auto = small (Gemma 3 4B, fastest, ~6-7 GB). medium (12B, needs >=24 GB) and "
+                        "large (27B, needs >=48 GB) are better translators but much slower and only used when chosen here")
+    p.add_argument("--mlx-cache-gb", type=float, default=None,
+                   help="cap on MLX's freed-buffer cache in GB (default by tier: small 1.5, medium 2, large 3; "
+                        "0 = no caching, -1 = MLX default/unlimited)")
     p.add_argument("--llm-model", help="override the mlx-lm model id (any mlx-community instruct model)")
     p.add_argument("--glossary", help="text file of preferred English->Spanish terms (llm and claude translators)")
     p.add_argument("--no-filter", action="store_true", help="turn OFF the explicit-content filter (not recommended)")
@@ -62,6 +66,9 @@ def parse():
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--asr-chunk", type=float, default=1.2,
                    help="seconds of audio per recognizer update; raise if the log warns the ASR is falling behind")
+    p.add_argument("--asr-context", default="128,128",
+                   help="recognizer left,right context in encoder frames (80 ms each); 128,128 (~10 s window) is about "
+                        "half the work of 256,256 with ~1%% word difference")
     p.add_argument("--silence-rms", type=float, default=0.004, help="level below which audio counts as a pause")
     p.add_argument("--file", help="test with an audio file instead of a live input")
     p.add_argument("--no-record", action="store_true", help="don't save transcripts/audio for this run")
@@ -70,6 +77,34 @@ def parse():
     p.add_argument("--also-save-to", help="second folder (e.g. a NAS share) that gets a copy: text every minute, "
                                           "everything when the service ends")
     return p.parse_args()
+
+
+CACHE_GB = {"small": 1.5, "medium": 2.0, "large": 3.0}
+
+
+def mlx_cache_limit(a):
+    """Cap MLX's cache of freed Metal buffers (otherwise the footprint grows far past what is in use)."""
+    try:
+        import mlx.core as mx
+    except Exception:
+        return
+    gb = a.mlx_cache_gb
+    if gb is None:
+        from svc.translate import resolve_tier
+        gb = CACHE_GB.get(resolve_tier(a.llm_tier), 1.5) if a.translator == "llm" else 1.0
+    if gb < 0:
+        log.info("MLX cache: MLX default (no cap)")
+        return
+    mx.set_cache_limit(int(gb * 2**30))
+    log.info("MLX cache capped at %.1f GB", gb)
+
+
+def clear_mlx_cache():
+    try:
+        import mlx.core as mx
+        mx.clear_cache()
+    except Exception:
+        pass
 
 
 def dev(v):
@@ -114,9 +149,11 @@ def main():
     from svc.content_filter import ContentFilter, NoFilter
     from svc.pipeline import Pipeline
     cfilter = NoFilter() if a.no_filter else ContentFilter(a.filter_words)
+    mlx_cache_limit(a)
     t_load = time.monotonic()
     translate = make_translator(a.translator, a.glossary, a.llm_tier, a.llm_model)
     speak = None if a.no_tts else tts_mod.make_tts(a.tts, a.voice, a.tts_speed)
+    clear_mlx_cache()  # load + warm-up buffers
     log.info("Models loaded in %.1fs", time.monotonic() - t_load)
     out = None
     if a.output_device and speak:
@@ -125,7 +162,8 @@ def main():
     pipe = Pipeline(translate, speak, hub, session, ctl, out, cfilter, base_speed=a.tts_speed,
                     max_speed=a.max_speed, condense_at=a.condense_at, rate=tts_mod.SAMPLE_RATE)
 
-    asr = StreamingASR(on_sentence=pipe.put,
+    asr_ctx = tuple(int(x) for x in a.asr_context.split(","))
+    asr = StreamingASR(on_sentence=pipe.put, context_size=asr_ctx,
                        chunk_s=a.asr_chunk, silence_rms=a.silence_rms, control=ctl, session=session)
     pipe.start(stop)
     threading.Thread(target=asr.run, args=(audio_q, stop), daemon=True, name="asr").start()

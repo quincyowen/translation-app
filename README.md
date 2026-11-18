@@ -65,14 +65,14 @@ page at `/` stays separate.
 
 ## Translation and voice (offline)
 
-`--translator llm` (default) runs Gemma 3 locally through mlx-lm. The size is picked from unified memory,
-or forced with `--llm-tier`:
+`--translator llm` (default) runs Gemma 3 locally through mlx-lm. `--llm-tier auto` (default) always uses
+**small** (fastest, fits 16 GB Macs); medium and large are used only when chosen explicitly with `--llm-tier`:
 
-| tier | model | picked when | measured on M1 Max (3.4 min sermon) |
+| tier | model | used when | measured on M1 Max (3.4 min sermon) |
 |---|---|---|---|
-| large | `mlx-community/gemma-3-27b-it-qat-4bit` | ≥ 48 GB | not yet run (this Mac has 32 GB) |
-| medium | `mlx-community/gemma-3-12b-it-qat-4bit` | ≥ 24 GB | 1.2 s / sentence, 11 GB peak with ASR + voice |
-| small | `mlx-community/gemma-3-4b-it-qat-4bit` | otherwise | 0.45 s / sentence, 6.6 GB peak |
+| large | `mlx-community/gemma-3-27b-it-qat-4bit` | `--llm-tier large` (needs ≥ 48 GB) | not yet run (this Mac has 32 GB) |
+| medium | `mlx-community/gemma-3-12b-it-qat-4bit` | `--llm-tier medium` (needs ≥ 24 GB) | 1.2 s / sentence, 11 GB peak with ASR + voice |
+| small | `mlx-community/gemma-3-4b-it-qat-4bit` | default (`auto`) | 0.45 s / sentence, 6.6 GB peak |
 
 The model stays loaded; the instructions (usted/ustedes, RV1960 wording and book names, a.C./d.C., names
 kept, no profanity, + `--glossary`) are pre-computed once into a KV cache, and each sentence is sent with the
@@ -137,7 +137,10 @@ Timecodes are kept **next to** the text, never inside it:
 - `--asr-chunk 1.2`: seconds of audio per recognizer update. If the log warns "ASR is falling behind" (slower Mac), raise it.
 - `--silence-rms 0.004`: raise if room noise keeps it from noticing pauses; lower for quiet mixes.
 - Console shows `translate`, `voice` and `total` seconds per sentence and how many EN / ES items are waiting.
-- Slower or 8–16 GB Macs: `--llm-tier small` (auto-picked below 24 GB) and Kokoro keep up comfortably.
+- The small tier is the default everywhere; `--llm-tier medium` translates better but is ~3.5x slower and needs ~6 GB more.
+- `--asr-context 128,128` (default): recognizer window, ~half the work of `256,256`. The recognizer only runs while
+  the speech gate is open (flushed when it closes), so worship/announcement time costs almost nothing.
+- `--mlx-cache-gb`: cap on MLX's freed-buffer cache (default small 1.5, medium 2, large 3; `-1` = no cap).
 - Phone Wi-Fi must allow device-to-device access to the Mac (turn off client isolation on that SSID).
 
 ## Status

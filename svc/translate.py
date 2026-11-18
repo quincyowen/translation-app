@@ -2,7 +2,7 @@
 
 ``OpusTranslator`` is fully offline (Helsinki-NLP Opus-MT).
 ``LLMTranslator`` is offline too: a local Gemma 3 instruction model through mlx-lm, sized to the Mac's
-memory (large 27B >= 48 GB, medium 12B >= 24 GB, small 4B otherwise). It follows the sermon rules
+memory: small 4B by default (auto); medium 12B (>= 24 GB) and large 27B (>= 48 GB) only via --llm-tier. It follows the sermon rules
 (usted, RV1960, a.C./d.C., glossary) far better than Opus-MT.
 ``ClaudeTranslator`` is optional: it sends each sentence to the Claude API,
 which handles sermon language, idioms and Scripture better, and costs
@@ -86,7 +86,15 @@ def memory_gb() -> float:
         return 16.0
 
 
+DEFAULT_TIER = "small"   # --llm-tier auto: Gemma 3 4B (fast, 6-7 GB). medium/large only when asked for explicitly.
+
+
+def resolve_tier(tier: str | None) -> str:
+    return DEFAULT_TIER if tier in (None, "auto") else tier
+
+
 def pick_tier(mem_gb: float | None = None) -> str:
+    """Largest tier this Mac's memory could hold (informational; auto no longer uses it)."""
     mem = memory_gb() if mem_gb is None else mem_gb
     for tier, (_, need) in LLM_TIERS.items():
         if mem >= need:
@@ -134,7 +142,7 @@ class LLMTranslator:
         from mlx_lm import load
         from mlx_lm.models import cache as kv
 
-        self.tier = pick_tier() if tier in (None, "auto") else tier
+        self.tier = resolve_tier(tier)
         self.model_id = model_id or LLM_TIERS[self.tier][0]
         log.info("Loading %s (%s tier, %.0f GB unified memory) ...", self.model_id, self.tier, memory_gb())
         self.mx, self.kv = mx, kv

@@ -50,10 +50,10 @@ speaking-mic Dante ch (via DVS) -> audio_io.start_input (mix channels, resample 
 | `main.py` | CLI entry, wires threads: ASR thread, pipeline (translate + voice threads), aiohttp server |
 | `svc/pipeline.py` | translate N+1 while voicing N; backlog merging (3+ EN waiting → one call; queued ES spoken together; Kokoro waits 0.35 s to join a <4-word sentence) |
 | `svc/content_filter.py` | EN+ES explicit word lists, whole word, accent-folded; `mask` (captions, files) / `omit` (voice) |
-| `svc/asr.py` | Parakeet streaming loop, speech gate, audio clock, sentence timing; `StreamClock` fixes token times |
+| `svc/asr.py` | Parakeet streaming loop (context 128/128, runs only while the gate is open: flush on close, fresh stream with `stream_t0` on open), speech gate, audio clock, sentence timing; `StreamClock` fixes token times |
 | `svc/segmenter.py` | Text → finished sentences with char positions (`split_spans`; `Segmenter` for append-only text) |
 | `svc/control.py` | Gate state (auto / on / off, threshold dBFS, hold time) |
-| `svc/translate.py` | `LLMTranslator` (mlx-lm Gemma 3, tiers by `hw.memsize`, cached prompt prefix trimmed back after each sentence), `OpusTranslator`, `ClaudeTranslator` |
+| `svc/translate.py` | `LLMTranslator` (mlx-lm Gemma 3; auto = small 4B, medium/large only via `--llm-tier`, cached prompt prefix trimmed back after each sentence), `OpusTranslator`, `ClaudeTranslator` |
 | `svc/tts.py` | `KokoroTTS` / `VoxtralTTS` (mlx-audio, 24 kHz → 22.05 kHz polyphase), `SayTTS`; `make_tts` falls back to say (`__call__(text) -> int16 mono PCM bytes`) |
 | `svc/audio_io.py` | sounddevice input/output at native device rate with resampling; `--file` test feeder (needs ffmpeg) |
 | `svc/hub.py` | Web server: `/` listener page, `/ws`, `/control` operator page, `/api/state`, `POST /api/control` (PIN via `X-Pin`) |
@@ -73,7 +73,7 @@ python main.py --input-device "Dante Virtual Soundcard" --input-channel 1,2 \
                --output-device "Dante Virtual Soundcard" --output-channel 2 \
                --control-pin 1234 --session-dir "<synced folder>"
 ```
-Defaults: `--translator llm --llm-tier auto --tts kokoro --voice ef_dora`, filter on. `--glossary` works for llm and claude. `--file clip.mp3` to test without live audio.
+Defaults: `--translator llm --llm-tier auto` (= small) `--tts kokoro --voice ef_dora --asr-context 128,128`, MLX cache capped by tier (`--mlx-cache-gb`), filter on. `--glossary` works for llm and claude. `--file clip.mp3` to test without live audio.
 `--also-save-to <folder>` mirrors text each minute and everything at the end.
 
 ## Status: what is and is not verified
@@ -177,3 +177,8 @@ playback (iOS and Android), ClaudeTranslator, a full-length service (stream recy
 - Browser-based listener prior art: https://github.com/mssever/audio_transformer
 - Paid API alternative (not used): https://soniox.com/speech-translation/spanish
 - ProdCom FAQ (context for the larger app idea): https://prodcom.io/faq
+
+**2026-11-18 performance pass** (measurements in Grok Bot KB `projects/translation-app-performance.md`): ASR context
+256/256 -> 128/128 (ASR RTF 0.35 -> 0.19 on M1 Max, ~1% word diff); recognizer idle while the gate is closed; auto tier
+= small (medium 1.54 s vs small 0.44 s per sentence, footprint 17.6 vs 11.7 GB); `mx.set_cache_limit` by tier +
+`mx.clear_cache()` after loads/warm-ups.

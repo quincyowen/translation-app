@@ -59,8 +59,9 @@ class StreamingASR:
     rebuild the unsent text from the tokens after that time on every update.
 
     The gate and pause detection work on each incoming block (0.1 s); the recognizer runs
-    every `chunk_s`. Each run re-processes its whole ~20 s window, so on an M1 Max 0.4 s
-    chunks barely keep up with real time, while 1.2 s chunks run about 3x faster than it.
+    every `chunk_s` and only while the gate is open. Each run re-processes its whole draft
+    window (`context_size`, default 128/128 encoder frames, about 10 s); 128 measured about
+    47% less work than 256/256 on an M1 Max (RTF 0.19 vs 0.35) with ~1% word difference.
     """
 
     def __init__(
@@ -71,7 +72,7 @@ class StreamingASR:
         silence_rms: float = 0.004,
         silence_s: float = 1.2,
         recycle_s: float = 300.0,
-        context_size: tuple[int, int] = (256, 256),
+        context_size: tuple[int, int] = (128, 128),
         control=None,
         session=None,
     ):
@@ -86,6 +87,7 @@ class StreamingASR:
         self.recycle_s = recycle_s
         self.context_size = context_size
         self.audio_t = 0.0  # seconds of audio consumed so far
+        self.stream_t0 = 0.0  # audio time at which the current recognizer stream started
 
     def run(self, audio_q: "queue.Queue[np.ndarray]", stop: threading.Event) -> None:
         import mlx.core as mx
@@ -93,14 +95,22 @@ class StreamingASR:
 
         log.info("Loading %s (first run downloads the model)...", self.model_id)
         model = from_pretrained(self.model_id)
-        log.info("ASR ready")
+        try:
+            mx.clear_cache()  # drop load-time buffers from MLX's cache
+        except Exception:
+            pass
+        log.info("ASR ready (context %s encoder frames)", self.context_size)
 
         def open_stream():
             ctx = model.transcribe_stream(context_size=self.context_size)
             stream = ctx.__enter__()
             return ctx, StreamClock(model, stream)
 
-        ctx, clock = open_stream()
+        # With a speech gate, the recognizer only runs while the gate is open: on close the pending
+        # audio is decoded and flushed once and the stream is closed; on open a fresh stream starts
+        # with stream_t0 = the audio time of the opening block, so timecodes stay on the app clock.
+        gated = self.control is not None
+        ctx, clock = (None, None) if gated else open_stream()
         stream_t0 = 0.0  # audio time at which the current recognizer stream started
         sent_until = 0.0  # stream time up to which words have been handed out
         started = time.monotonic()
@@ -173,8 +183,19 @@ class StreamingASR:
                         self.session.gate_event(active, block_start)
                     was_active = active
                     if not active:
-                        block = np.zeros_like(block)
-                        rms = 0.0
+                        if ctx is not None:  # gate just closed: decode what is buffered, flush, stop the stream
+                            if buf:
+                                clock.add(np.concatenate(buf), mx.array)
+                            emit(final=True)
+                            ctx.__exit__(None, None, None)
+                            ctx, clock = None, None
+                        buf, buf_n, quiet, heard_speech = [], 0, 0.0, False
+                        continue  # recognizer idle while the gate is closed
+                    if ctx is None:  # gate just opened: fresh stream on the app's audio clock
+                        self.stream_t0 = stream_t0 = block_start
+                        ctx, clock = open_stream()
+                        sent_until, last_word = 0.0, ""
+                        started = time.monotonic()
                 if rms < self.silence_rms:
                     quiet += len(block) / SAMPLE_RATE
                 else:
@@ -198,11 +219,13 @@ class StreamingASR:
                     if time.monotonic() - started > self.recycle_s:
                         ctx.__exit__(None, None, None)
                         ctx, clock = open_stream()
-                        stream_t0, sent_until, last_word = self.audio_t, 0.0, ""
+                        self.stream_t0 = stream_t0 = self.audio_t
+                        sent_until, last_word = 0.0, ""
                         started = time.monotonic()
                         log.info("ASR stream recycled")
         finally:
             try:
-                ctx.__exit__(None, None, None)
+                if ctx is not None:
+                    ctx.__exit__(None, None, None)
             except Exception:
                 pass

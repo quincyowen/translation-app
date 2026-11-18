@@ -1,10 +1,12 @@
 """LLM tier choice by unified memory (no model load)."""
 import pathlib, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from svc.translate import pick_tier, clean_output, LLM_TIERS
+from svc.translate import pick_tier, resolve_tier, clean_output, LLM_TIERS
 assert pick_tier(64) == "large" and pick_tier(48) == "large"
 assert pick_tier(36) == "medium" and pick_tier(24) == "medium"
 assert pick_tier(16) == "small" and pick_tier(8) == "small"
+assert resolve_tier("auto") == "small" and resolve_tier(None) == "small"
+assert resolve_tier("medium") == "medium" and resolve_tier("large") == "large"
 assert LLM_TIERS["small"][0] == "mlx-community/gemma-3-4b-it-qat-4bit"
 assert clean_output('Español: "Hola, hermanos."\nNota: ...') == "Hola, hermanos."
 print("tiers ok")

@@ -23,8 +23,12 @@ class FakeStream:
     re-decodes only a sliding draft window (here 2 s) and reports times from the start of the
     window a token was decoded in. `revise(t, words)` lets a test rewrite recent words."""
     FRAME = 0.08; drop_size = 25  # encoder frames (2 s)
+    fed = 0  # samples handed to any recognizer stream (class-wide)
 
-    def __init__(self, script, revise=None):
+    def __init__(self, script, revise=None, origin=0.0):
+        # `script` times are on the app's audio clock; a stream opened at `origin` (the ASR
+        # only runs while the speech gate is open) hears them `origin` seconds earlier.
+        script = [(at - origin, w) for at, w in script if at - origin > 0]
         self.n = 0; self.t = 0.0; self.script = script; self.revise = revise
         self.audio_buffer = []; self.finalized_tokens = []; self.draft_tokens = []
         self.win = 0.0  # absolute start of the current draft window
@@ -32,6 +36,7 @@ class FakeStream:
     def __exit__(self, *a): pass
     def add_audio(self, arr):
         self.n += len(arr); self.t = self.n / 16000
+        FakeStream.fed += len(arr)
         words = [(at, w) for at, w in self.script if at <= self.t]
         if self.revise:
             words = self.revise(self.t, words)
@@ -44,10 +49,11 @@ class FakeStream:
 
 
 class FakeModel:
-    script, revise = SCRIPT, None
+    script, revise, asr = SCRIPT, None, None
     preprocessor_config = types.SimpleNamespace(hop_length=160, sample_rate=16000)
     encoder_config = types.SimpleNamespace(subsampling_factor=8)
-    def transcribe_stream(self, **kw): return FakeStream(self.script, self.revise)
+    def transcribe_stream(self, **kw):
+        return FakeStream(self.script, self.revise, FakeModel.asr.stream_t0 if FakeModel.asr else 0.0)
 
 mlx = types.ModuleType("mlx"); core = types.ModuleType("mlx.core"); core.array = lambda x: x
 mlx.core = core
@@ -68,6 +74,7 @@ def test_full_run():
         sess.add_segment(en, "ES: " + en, ts, te, b"\x01\x00" * 2205)  # 0.1 s of "voice"
 
     asr = StreamingASR(on_sentence, control=ctl, session=sess)
+    FakeModel.asr = asr
     q = queue.Queue(); stop = threading.Event()
 
     # 0-2 s quiet (worship), 2-6 s speech-level audio, 6-10 s quiet
@@ -79,7 +86,7 @@ def test_full_run():
 
     th = threading.Thread(target=asr.run, args=(q, stop)); th.start()
     while not q.empty() and th.is_alive(): time.sleep(0.05)
-    time.sleep(0.6); stop.set(); th.join(); sess.close()
+    time.sleep(0.6); stop.set(); th.join(); sess.close(); FakeModel.asr = None
 
     d = sess.dir
     en = (d / "transcript_en.txt").read_text().splitlines()
@@ -145,6 +152,34 @@ def test_revised_words_are_not_lost():
     print("ok test_revised_words_are_not_lost")
 
 
+def test_gate_closed_skips_recognizer_and_reopen_keeps_timecodes():
+    """While the gate is closed the recognizer gets no audio; a stream reopened later still
+    reports sentence times on the app clock."""
+    script = [(2.5, "Good"), (2.9, "morning."), (12.5, "Let's"), (12.9, "pray.")]
+    FakeModel.script = script
+    try:
+        ctl = Control(gate_db=-44, hold_s=1.5)
+        got = []
+        asr = StreamingASR(lambda en, ts, te: got.append((en, ts, te)), control=ctl)
+        FakeModel.asr = asr; FakeStream.fed = 0
+        q = queue.Queue(); stop = threading.Event(); rng = np.random.default_rng(1)
+        for i in range(0, 16000 * 18, 1600):
+            t = i / 16000
+            loud = 2.0 <= t < 4.0 or 12.0 <= t < 14.0
+            q.put(rng.normal(0, 0.1 if loud else 0.0, 1600).astype(np.float32))
+        th = threading.Thread(target=asr.run, args=(q, stop)); th.start()
+        while not q.empty() and th.is_alive(): time.sleep(0.05)
+        time.sleep(0.6); stop.set(); th.join()
+    finally:
+        FakeModel.script, FakeModel.asr = SCRIPT, None
+    assert [en for en, _, _ in got] == ["Good morning.", "Let's pray."], got
+    assert 2.0 <= got[0][1] <= 2.4 and 12.0 <= got[1][1] <= 12.4, got     # app-clock start times
+    fed_s = FakeStream.fed / 16000
+    assert fed_s < 10, fed_s   # 18 s of audio, gate open only ~2 x 3.5 s
+    print(f"ok gate skip: recognizer heard {fed_s:.1f} s of 18 s; starts {got[0][1]:.2f}, {got[1][1]:.2f}")
+
+
 if __name__ == "__main__":
     test_full_run()
     test_revised_words_are_not_lost()
+    test_gate_closed_skips_recognizer_and_reopen_keeps_timecodes()
