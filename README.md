@@ -140,6 +140,11 @@ Timecodes are kept **next to** the text, never inside it:
 - The small tier is the default everywhere; `--llm-tier medium` translates better but is ~3.5x slower and needs ~6 GB more.
 - `--asr-context 128,128` (default): recognizer window, ~half the work of `256,256`. The recognizer only runs while
   the speech gate is open (flushed when it closes), so worship/announcement time costs almost nothing.
+- `--asr-preroll 0.5` (default): seconds of audio from just before the gate opens that the recognizer hears first, so
+  the first word after a pause isn't clipped (`0` = off). Timecodes stay on the app clock.
+- `--hold-fragment 8` (default): when the gate closes or the speaker pauses mid-sentence ("It's the ..."), the unfinished
+  words are not translated on their own (the small model would invent an ending); they are joined to the next speech.
+  Sent alone after this many seconds with no new words, or when the input stops. `0` = old behaviour.
 - `--mlx-cache-gb`: cap on MLX's freed-buffer cache (default small 1.5, medium 2, large 3; `-1` = no cap).
 - Phone Wi-Fi must allow device-to-device access to the Mac (turn off client isolation on that SSID).
 

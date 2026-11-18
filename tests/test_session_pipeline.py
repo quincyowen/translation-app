@@ -179,7 +179,115 @@ def test_gate_closed_skips_recognizer_and_reopen_keeps_timecodes():
     print(f"ok gate skip: recognizer heard {fed_s:.1f} s of 18 s; starts {got[0][1]:.2f}, {got[1][1]:.2f}")
 
 
+def run_gated(script, loud_spans, total_s, floor=0.0, **kw):
+    """Run the ASR loop over `total_s` of fake audio that is speech-level inside `loud_spans`."""
+    FakeModel.script = script
+    try:
+        ctl = Control(gate_db=-44, hold_s=1.5)
+        got = []
+        asr = StreamingASR(lambda en, ts, te: got.append((en, ts, te)), control=ctl, **kw)
+        FakeModel.asr = asr; FakeStream.fed = 0
+        q = queue.Queue(); stop = threading.Event(); rng = np.random.default_rng(2)
+        for i in range(0, int(16000 * total_s), 1600):
+            t = i / 16000
+            loud = any(a <= t < b for a, b in loud_spans)
+            q.put(rng.normal(0, 0.1 if loud else floor, 1600).astype(np.float32))
+        th = threading.Thread(target=asr.run, args=(q, stop)); th.start()
+        while not q.empty() and th.is_alive(): time.sleep(0.05)
+        time.sleep(0.6); stop.set(); th.join()
+    finally:
+        FakeModel.script, FakeModel.asr = SCRIPT, None
+    return got
+
+
+# The Nov 18 pause test: the gate closed after "It's the" and the 4B model invented a sentence for it.
+PAUSE = [(2.5, "So"), (2.8, "we"), (3.1, "live"), (3.4, "in"), (3.7, "this"), (4.0, "tension."),
+         (4.6, "It's"), (4.9, "the"),
+         (12.5, "tension"), (12.8, "of"), (13.1, "it's"), (13.4, "already.")]
+
+
+def test_unfinished_fragment_is_held_and_joined_after_reopen():
+    got = run_gated(PAUSE, [(2.0, 5.0), (12.0, 14.0)], 18)
+    assert [en for en, _, _ in got] == ["So we live in this tension.", "It's the tension of it's already."], got
+    # The joined sentence keeps the fragment's start time (app clock) and ends after the reopen.
+    assert 4.0 <= got[1][1] <= 4.5 and 12.5 <= got[1][2] <= 13.5, got
+    print("ok hold+join:", got[1])
+
+
+def test_fragment_held_when_gate_closes_without_a_pause():
+    """Room noise above the pause level but below the gate: the gate closing (not the pause
+    detector) ends the speech, and the fragment is still held and joined."""
+    got = run_gated(PAUSE, [(2.0, 5.0), (12.0, 14.0)], 18, floor=0.005)
+    assert [en for en, _, _ in got] == ["So we live in this tension.", "It's the tension of it's already."], got
+    print("ok hold on gate close")
+
+
+def test_hold_can_be_turned_off():
+    got = run_gated(PAUSE, [(2.0, 5.0), (12.0, 14.0)], 18, hold_max_s=0)
+    assert [en for en, _, _ in got] == ["So we live in this tension.", "It's the", "tension of it's already."], got
+    print("ok hold off")
+
+
+def test_held_fragment_is_flushed_after_timeout():
+    """Gate stays closed: the fragment is sent alone after hold_max_s, never lost."""
+    script = PAUSE[:8]
+    got = run_gated(script, [(2.0, 5.0)], 18, hold_max_s=4.0)
+    assert [en for en, _, _ in got] == ["So we live in this tension.", "It's the"], got
+    print("ok hold timeout")
+
+
+def test_held_fragment_is_flushed_when_audio_stops():
+    """End of a test file / input stops: nothing more arrives, the held piece still goes out."""
+    script = PAUSE[:8]
+    FakeModel.script = script
+    try:
+        ctl = Control(gate_db=-44, hold_s=1.5)
+        got = []
+        asr = StreamingASR(lambda en, ts, te: got.append((en, ts, te)), control=ctl)
+        FakeModel.asr = asr
+        q = queue.Queue(); stop = threading.Event(); rng = np.random.default_rng(3)
+        for i in range(0, 16000 * 8, 1600):
+            t = i / 16000
+            q.put(rng.normal(0, 0.1 if 2.0 <= t < 5.0 else 0.0, 1600).astype(np.float32))
+        th = threading.Thread(target=asr.run, args=(q, stop)); th.start()
+        deadline = time.monotonic() + 5
+        while len(got) < 2 and time.monotonic() < deadline: time.sleep(0.05)
+        stop.set(); th.join()
+    finally:
+        FakeModel.script, FakeModel.asr = SCRIPT, None
+    assert [en for en, _, _ in got] == ["So we live in this tension.", "It's the"], got
+    print("ok hold flushed at end of audio")
+
+
+def test_pre_roll_keeps_first_word_and_timecodes():
+    """A word spoken just before the gate opens (11.6-11.85 s; gate opens on the 12.0 s block)
+    is only heard thanks to the pre-roll, and its time stays on the app clock."""
+    script = [(2.5, "Good"), (2.9, "morning."), (11.9, "Tension"), (12.5, "is"), (12.9, "real.")]
+    got = run_gated(script, [(2.0, 4.0), (12.0, 14.0)], 18, pre_roll_s=0.5)
+    assert [en for en, _, _ in got] == ["Good morning.", "Tension is real."], got
+    assert abs(got[1][1] - 11.6) < 0.15, got
+    got0 = run_gated(script, [(2.0, 4.0), (12.0, 14.0)], 18, pre_roll_s=0)
+    assert [en for en, _, _ in got0] == ["Good morning.", "is real."], got0   # what happened before the fix
+    print("ok pre-roll:", got[1])
+
+
+def test_ends_sentence():
+    from svc.asr import ends_sentence
+    for t in ["yet.", "\u00bfQu\u00e9?", "\u00a1S\u00ed!", "he said.\u201d", "wait\u2026", "(Romans 8.)", "\u00bfVerdad? "]:
+        assert ends_sentence(t), t
+    for t in ["It's the", "and in the form of a", "\u00bfQu\u00e9", "chapter 3,", ""]:
+        assert not ends_sentence(t), t
+    print("ok ends_sentence")
+
+
 if __name__ == "__main__":
     test_full_run()
     test_revised_words_are_not_lost()
     test_gate_closed_skips_recognizer_and_reopen_keeps_timecodes()
+    test_unfinished_fragment_is_held_and_joined_after_reopen()
+    test_fragment_held_when_gate_closes_without_a_pause()
+    test_hold_can_be_turned_off()
+    test_held_fragment_is_flushed_after_timeout()
+    test_held_fragment_is_flushed_when_audio_stops()
+    test_pre_roll_keeps_first_word_and_timecodes()
+    test_ends_sentence()

@@ -43,6 +43,8 @@ Rules:
 - Translate 'BC' as 'a.C.' and 'AD' as 'd.C.'.
 - Address the congregation as usted/ustedes. Never add profanity or crude words.
 - The transcript is automatic and may contain small errors; interpret the speaker's evident meaning.
+- Translate only the words given. If the sentence is an unfinished fragment, translate just the fragment; never complete,
+  pad or invent words for it.
 """
 
 
@@ -115,6 +117,8 @@ Rules:
 - Translate the meaning, not word by word. Old or poetic words get their natural Spanish sense (cattle "lowing" =
   "mugiendo"). The filler "You see," = "Miren,". Call-and-response "Everybody say X" = "Todos digan: X".
 - Never add anything that is not in the sentence (no names, places or explanations).
+- Translate only the words given. If the English is an unfinished fragment (e.g. "It's the", "and in the form of a"),
+  translate just that fragment, even if it stays incomplete; never complete it, pad it or invent the missing words.
 - Never add profanity, slurs or crude words. If the English contains one, soften it or leave it out.
 - The English is an automatic transcript and may have small errors; render the speaker's evident meaning.
 - Earlier sentences are context only: never translate or repeat them.

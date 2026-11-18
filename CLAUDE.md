@@ -50,7 +50,7 @@ speaking-mic Dante ch (via DVS) -> audio_io.start_input (mix channels, resample 
 | `main.py` | CLI entry, wires threads: ASR thread, pipeline (translate + voice threads), aiohttp server |
 | `svc/pipeline.py` | translate N+1 while voicing N; backlog merging (3+ EN waiting → one call; queued ES spoken together; Kokoro waits 0.35 s to join a <4-word sentence) |
 | `svc/content_filter.py` | EN+ES explicit word lists, whole word, accent-folded; `mask` (captions, files) / `omit` (voice) |
-| `svc/asr.py` | Parakeet streaming loop (context 128/128, runs only while the gate is open: flush on close, fresh stream with `stream_t0` on open), speech gate, audio clock, sentence timing; `StreamClock` fixes token times |
+| `svc/asr.py` | Parakeet streaming loop (context 128/128, runs only while the gate is open: flush on close, fresh stream with `stream_t0` on open, fed `--asr-preroll` 0.5 s of pre-gate audio from a ring buffer; unfinished pieces at a gate close / pause are held and joined to the next speech, `--hold-fragment` 8 s timeout), speech gate, audio clock, sentence timing; `StreamClock` fixes token times |
 | `svc/segmenter.py` | Text → finished sentences with char positions (`split_spans`; `Segmenter` for append-only text) |
 | `svc/control.py` | Gate state (auto / on / off, threshold dBFS, hold time) |
 | `svc/translate.py` | `LLMTranslator` (mlx-lm Gemma 3; auto = small 4B, medium/large only via `--llm-tier`, cached prompt prefix trimmed back after each sentence), `OpusTranslator`, `ClaudeTranslator` |
@@ -106,7 +106,7 @@ after suspend). Real iOS lock screen / Android background still to be checked.
 
 Tests (run each file with `.venv/bin/python`; `node tests/test_listener_core.js`; optional `tests/browser_check.py` needs playwright): `tests/test_content_filter.py`, `tests/test_pipeline.py`, `tests/test_tiers.py`, `tests/test_segmenter.py`, `tests/test_control.py`, `tests/smoke_server.py`
 (web hub, PIN, control endpoints), `tests/test_session_pipeline.py` (gate → ASR loop → timecodes → all session files, plus
-recognizer word revisions, using a fake windowed recognizer), `tests/test_session_safety.py` (mirror copy, recording failures never raise).
+recognizer word revisions, gate skip/reopen, fragment hold+join / timeout / end-of-input flush and pre-roll, using a fake windowed recognizer), `tests/test_session_safety.py` (mirror copy, recording failures never raise).
 `tests/asr_check.py <recording>` measures live ASR against an offline transcript (word differences, timecodes, speed); run it
 after any change to `asr.py` and on the production Mac.
 
@@ -182,3 +182,9 @@ playback (iOS and Android), ClaudeTranslator, a full-length service (stream recy
 256/256 -> 128/128 (ASR RTF 0.35 -> 0.19 on M1 Max, ~1% word diff); recognizer idle while the gate is closed; auto tier
 = small (medium 1.54 s vs small 0.44 s per sentence, footprint 17.6 vs 11.7 GB); `mx.set_cache_limit` by tier +
 `mx.clear_cache()` after loads/warm-ups.
+
+**2026-11-18 pause fixes** (after the pause test: gate close after "It's the" -> the 4B model invented a sentence about the
+Holy Spirit; the fresh stream lost the start of "tension"): unfinished fragments are held at a gate close or pause and joined
+to the next speech (`ends_sentence()`, `--hold-fragment` 8 s safety flush, flushed when input stops); 0.5 s pre-roll ring
+buffer fed to each new stream (`--asr-preroll`, `stream_t0` moved back so timecodes stay right); prompt rule (LLM and Claude):
+translate only the words given, never complete, pad or invent words for an unfinished fragment.

@@ -69,6 +69,12 @@ def parse():
     p.add_argument("--asr-context", default="128,128",
                    help="recognizer left,right context in encoder frames (80 ms each); 128,128 (~10 s window) is about "
                         "half the work of 256,256 with ~1%% word difference")
+    p.add_argument("--asr-preroll", type=float, default=0.5,
+                   help="seconds of audio from just before the speech gate opens that are fed to the recognizer, so "
+                        "the first word isn't clipped (0 = off)")
+    p.add_argument("--hold-fragment", type=float, default=8.0,
+                   help="when the gate closes mid-sentence, hold the unfinished words and join them to the next speech; "
+                        "sent alone after this many seconds of closed gate (0 = never hold)")
     p.add_argument("--silence-rms", type=float, default=0.004, help="level below which audio counts as a pause")
     p.add_argument("--file", help="test with an audio file instead of a live input")
     p.add_argument("--no-record", action="store_true", help="don't save transcripts/audio for this run")
@@ -164,7 +170,8 @@ def main():
 
     asr_ctx = tuple(int(x) for x in a.asr_context.split(","))
     asr = StreamingASR(on_sentence=pipe.put, context_size=asr_ctx,
-                       chunk_s=a.asr_chunk, silence_rms=a.silence_rms, control=ctl, session=session)
+                       chunk_s=a.asr_chunk, silence_rms=a.silence_rms, pre_roll_s=a.asr_preroll,
+                       hold_max_s=a.hold_fragment, control=ctl, session=session)
     pipe.start(stop)
     threading.Thread(target=asr.run, args=(audio_q, stop), daemon=True, name="asr").start()
 

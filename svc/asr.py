@@ -1,6 +1,8 @@
 """Streaming English speech recognition on Apple Silicon (parakeet-mlx)."""
+import collections
 import logging
 import queue
+import re
 import threading
 import time
 from dataclasses import replace
@@ -13,6 +15,15 @@ from .segmenter import split_spans
 log = logging.getLogger("asr")
 
 SAMPLE_RATE = 16000
+
+# A piece "ends a sentence" if its last visible character is sentence-ending punctuation
+# (ASCII, Unicode ellipsis, CJK/Arabic full stops), optionally followed by closing quotes/brackets.
+# Spanish opening marks (¿ ¡) only ever start a sentence, so they never count.
+_SENT_DONE = re.compile(r'[.!?…。！？؟‼⁇⁈⁉]+["”’»›)\]]*\s*$')
+
+
+def ends_sentence(text: str) -> bool:
+    return bool(_SENT_DONE.search(text))
 
 
 class StreamClock:
@@ -59,7 +70,13 @@ class StreamingASR:
     rebuild the unsent text from the tokens after that time on every update.
 
     The gate and pause detection work on each incoming block (0.1 s); the recognizer runs
-    every `chunk_s` and only while the gate is open. Each run re-processes its whole draft
+    every `chunk_s` and only while the gate is open. When the gate closes or the speaker
+    pauses, a trailing piece that does not end a sentence ("It's the") is held back instead
+    of being translated (a small LLM invents an ending for fragments) and joined to the first
+    text after speech resumes; after `hold_max_s` of audio with no new words, or when the
+    audio input stops, it is sent on its own so nothing is lost. When the gate opens, the fresh
+    recognizer stream is first fed `pre_roll_s` of the audio from just before the opening
+    (a ring buffer), so the first word is not clipped; timecodes stay on the app clock. Each run re-processes its whole draft
     window (`context_size`, default 128/128 encoder frames, about 10 s); 128 measured about
     47% less work than 256/256 on an M1 Max (RTF 0.19 vs 0.35) with ~1% word difference.
     """
@@ -73,6 +90,8 @@ class StreamingASR:
         silence_s: float = 1.2,
         recycle_s: float = 300.0,
         context_size: tuple[int, int] = (128, 128),
+        pre_roll_s: float = 0.5,
+        hold_max_s: float = 8.0,
         control=None,
         session=None,
     ):
@@ -86,6 +105,9 @@ class StreamingASR:
         self.silence_s = silence_s
         self.recycle_s = recycle_s
         self.context_size = context_size
+        self.pre_roll_s = max(0.0, pre_roll_s)
+        self.hold_max_s = hold_max_s  # <= 0: never hold fragments (old behaviour)
+        self.held = None  # (text, t_start, t_end, audio time when first held) of an unfinished piece
         self.audio_t = 0.0  # seconds of audio consumed so far
         self.stream_t0 = 0.0  # audio time at which the current recognizer stream started
 
@@ -120,13 +142,35 @@ class StreamingASR:
         heard_speech = False
         was_active = False
         warned_at = -1e9
+        # Audio heard while the gate is closed, newest last, at most pre_roll_s long: fed to the
+        # fresh stream when the gate opens. Only closed-gate blocks go in, so nothing is decoded twice.
+        pre_roll: "collections.deque[np.ndarray]" = collections.deque()
+        pre_roll_n = 0
+        pre_roll_max = int(self.pre_roll_s * SAMPLE_RATE)
+        idle_since = time.monotonic()
 
         last_word = ""  # last word handed out, letters and digits only
 
         def key(word: list) -> str:
             return "".join(c for t in word for c in t.text.lower() if c.isalnum())
 
-        def emit(final: bool = False) -> None:
+        def deliver(piece: str, t_start: float, t_end: float) -> None:
+            if self.held is not None:  # join the held fragment to the first text after it
+                h_text, h_start, _, _ = self.held
+                self.held = None
+                piece, t_start = h_text + " " + piece, h_start
+            self.on_sentence(piece, t_start, t_end)
+
+        def flush_held(reason: str) -> None:
+            if self.held is not None:
+                text, ts, te, _ = self.held
+                self.held = None
+                log.info("Sending held fragment (%s): %s", reason, text)
+                self.on_sentence(text, ts, te)
+
+        def emit(final: bool = False, hold: bool = False) -> None:
+            """Hand out finished pieces. `hold` (gate closing / pause): an unfinished last piece is
+            kept in self.held instead of being sent."""
             nonlocal sent_until, last_word
             # Cut on whole words: tokens are word pieces, and a re-timed piece on the wrong
             # side of the cut would leave a fragment ("ake redients").
@@ -148,10 +192,19 @@ class StreamingASR:
                 text += t.text
                 owner += [t] * len(t.text)
             spans, _ = split_spans(text, final)
-            for piece, a, b in spans:
+            for i, (piece, a, b) in enumerate(spans):
                 first, last = owner[a], owner[b - 1]
                 t_start = stream_t0 + first.start
-                self.on_sentence(piece, t_start, max(t_start, stream_t0 + last.start + last.duration))
+                t_end = max(t_start, stream_t0 + last.start + last.duration)
+                if hold and self.hold_max_s > 0 and i == len(spans) - 1 and not ends_sentence(piece):
+                    if self.held is not None:  # still unfinished: grow the held piece, keep its first time
+                        h_text, h_start, _, h_at = self.held
+                        self.held = (h_text + " " + piece, h_start, t_end, h_at)
+                    else:
+                        self.held = (piece, t_start, t_end, self.audio_t)
+                    log.info("Holding unfinished fragment until speech resumes: %s", self.held[0])
+                else:
+                    deliver(piece, t_start, t_end)
                 sent_until = last.start + last.duration
                 last_word = "".join(c for c in piece.rsplit(None, 1)[-1].lower() if c.isalnum())
 
@@ -160,7 +213,11 @@ class StreamingASR:
                 try:
                     block = audio_q.get(timeout=0.2)
                 except queue.Empty:
+                    # The audio input stopped (end of a test file): don't sit on a held fragment.
+                    if self.held is not None and time.monotonic() - idle_since > 1.0:
+                        flush_held("audio stopped")
                     continue
+                idle_since = time.monotonic()
                 block = np.asarray(block, dtype=np.float32)
                 block_start = self.audio_t
                 self.audio_t += len(block) / SAMPLE_RATE
@@ -186,16 +243,34 @@ class StreamingASR:
                         if ctx is not None:  # gate just closed: decode what is buffered, flush, stop the stream
                             if buf:
                                 clock.add(np.concatenate(buf), mx.array)
-                            emit(final=True)
+                            emit(final=True, hold=True)
                             ctx.__exit__(None, None, None)
                             ctx, clock = None, None
+                            pre_roll.clear(); pre_roll_n = 0
                         buf, buf_n, quiet, heard_speech = [], 0, 0.0, False
+                        if self.held is not None and self.audio_t - self.held[3] >= self.hold_max_s:
+                            flush_held("gate stayed closed")
+                        if pre_roll_max > 0:
+                            pre_roll.append(block); pre_roll_n += len(block)
+                            while pre_roll and pre_roll_n - len(pre_roll[0]) >= pre_roll_max:
+                                pre_roll_n -= len(pre_roll.popleft())
                         continue  # recognizer idle while the gate is closed
                     if ctx is None:  # gate just opened: fresh stream on the app's audio clock
-                        self.stream_t0 = stream_t0 = block_start
+                        lead = np.concatenate(list(pre_roll))[-pre_roll_max:] if pre_roll else np.zeros(0, np.float32)
+                        pre_roll.clear(); pre_roll_n = 0
+                        # The stream starts `len(lead)` samples before this block, so its token times
+                        # (measured from the stream's first sample) stay on the app clock.
+                        self.stream_t0 = stream_t0 = block_start - len(lead) / SAMPLE_RATE
                         ctx, clock = open_stream()
                         sent_until, last_word = 0.0, ""
                         started = time.monotonic()
+                        if len(lead):
+                            buf.append(lead); buf_n += len(lead)
+                # Gate open but nothing new recognized for hold_max_s (noise held the gate open):
+                # send the held fragment alone rather than sit on it.
+                if (self.held is not None and self.audio_t - self.held[3] >= self.hold_max_s
+                        and not any(t.start >= sent_until and t.text.strip() for t in clock.tokens)):
+                    flush_held("no new words")
                 if rms < self.silence_rms:
                     quiet += len(block) / SAMPLE_RATE
                 else:
@@ -212,7 +287,8 @@ class StreamingASR:
                 emit()
 
                 if pause:
-                    emit(final=True)
+                    # A mid-sentence pause ("It's the" ... ) is held too, and joined to what follows.
+                    emit(final=True, hold=True)
                     heard_speech = False
                     # Restart the stream occasionally so a 90-minute service
                     # never builds up one enormous context.
@@ -224,6 +300,10 @@ class StreamingASR:
                         started = time.monotonic()
                         log.info("ASR stream recycled")
         finally:
+            try:
+                flush_held("stopping")
+            except Exception:
+                pass
             try:
                 if ctx is not None:
                     ctx.__exit__(None, None, None)

@@ -10,3 +10,11 @@ assert resolve_tier("medium") == "medium" and resolve_tier("large") == "large"
 assert LLM_TIERS["small"][0] == "mlx-community/gemma-3-4b-it-qat-4bit"
 assert clean_output('Español: "Hola, hermanos."\nNota: ...') == "Hola, hermanos."
 print("tiers ok")
+
+# Prompt rule (Nov 18 pause test: "It's the" became an invented sentence about the Holy Spirit).
+from svc.translate import LLM_SYSTEM, SYSTEM
+for prompt in (LLM_SYSTEM, SYSTEM):
+    low = prompt.lower()
+    assert "translate only the words given" in low, prompt
+    assert "fragment" in low and "never complete" in low and "pad" in low and "invent" in low, prompt
+print("prompt fragment rule ok")
