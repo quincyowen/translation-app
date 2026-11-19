@@ -52,6 +52,7 @@ speaking-mic Dante ch (via DVS) -> audio_io.start_input (mix channels, resample 
 | `svc/content_filter.py` | EN+ES explicit word lists, whole word, accent-folded; `mask` (captions, files) / `omit` (voice) |
 | `svc/asr.py` | Parakeet streaming loop (context 128/128, runs only while the gate is open: flush on close, fresh stream with `stream_t0` on open, fed `--asr-preroll` 0.5 s of pre-gate audio from a ring buffer; unfinished pieces at a gate close / pause are held and joined to the next speech, `--hold-fragment` 8 s timeout), speech gate, audio clock, sentence timing; `StreamClock` fixes token times |
 | `svc/segmenter.py` | Text → finished sentences with char positions (`split_spans`; `Segmenter` for append-only text) |
+| `svc/numbers_es.py` | Spells numbers out in Spanish for the voice only (`tts.speakable`): integers/years, 1,234 separators, decimals, %, $, times after "a las"/a.m./p.m., Bible refs (Juan 3:16, 8:28-30, 1 Corintios), simple ordinals; no dependency (num2words not installed) |
 | `svc/control.py` | Gate state (auto / on / off, threshold dBFS, hold time) |
 | `svc/translate.py` | `LLMTranslator` (mlx-lm Gemma 3; auto = small 4B, medium/large only via `--llm-tier`, cached prompt prefix trimmed back after each sentence), `OpusTranslator`, `ClaudeTranslator` |
 | `svc/tts.py` | `KokoroTTS` / `VoxtralTTS` (mlx-audio, 24 kHz → 22.05 kHz polyphase), `SayTTS`; `make_tts` falls back to say (`__call__(text) -> int16 mono PCM bytes`) |
@@ -104,7 +105,7 @@ Measured on the clip: max wait 11.7 s, 0 skips, 199.8 s of voice for 205 s of En
 Phone page: tested only in headless desktop Chrome (worklet path, `<audio>` playing the MediaStream, reconnect, recovery
 after suspend). Real iOS lock screen / Android background still to be checked.
 
-Tests (run each file with `.venv/bin/python`; `node tests/test_listener_core.js`; optional `tests/browser_check.py` needs playwright): `tests/test_content_filter.py`, `tests/test_pipeline.py`, `tests/test_tiers.py`, `tests/test_segmenter.py`, `tests/test_control.py`, `tests/smoke_server.py`
+Tests (run each file with `.venv/bin/python`; `node tests/test_listener_core.js`; optional `tests/browser_check.py` needs playwright): `tests/test_content_filter.py`, `tests/test_pipeline.py`, `tests/test_tiers.py`, `tests/test_numbers_es.py`, `tests/test_segmenter.py`, `tests/test_control.py`, `tests/smoke_server.py`
 (web hub, PIN, control endpoints), `tests/test_session_pipeline.py` (gate → ASR loop → timecodes → all session files, plus
 recognizer word revisions, gate skip/reopen, fragment hold+join / timeout / end-of-input flush and pre-roll, using a fake windowed recognizer), `tests/test_session_safety.py` (mirror copy, recording failures never raise).
 `tests/asr_check.py <recording>` measures live ASR against an offline transcript (word differences, timecodes, speed); run it

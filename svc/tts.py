@@ -59,7 +59,9 @@ def trim_silence(x: np.ndarray, rate: int, thresh_db: float = -45.0, pad: float 
 
 def speakable(text: str) -> str:
     """Small clean-ups so voices read sermon text well."""
+    from .numbers_es import numbers_to_words
     t = text.replace("a.C.", "antes de Cristo").replace("d.C.", "después de Cristo")
+    t = numbers_to_words(t)  # "2025" -> "dos mil veinticinco": voice only, captions keep the digits
     t = re.sub(r"[*_#\[\]{}<>]", "", t)
     return " ".join(t.split())
 

@@ -1,0 +1,154 @@
+"""Spell numbers out as Spanish words for the voice (Kokoro/espeak reads "2025" awkwardly).
+
+Only the spoken text goes through this (tts.speakable); captions and transcripts keep the digits.
+
+    numbers_to_words("En 2025, Juan 3:16 a las 10:30, el 25%.")
+    -> "En dos mil veinticinco, Juan tres, dieciséis a las diez y media, el veinticinco por ciento."
+
+Covers integers (with 1,234 / 1.234 thousands separators), years, decimals (3.5 / 3,5), percents,
+times (10:30 after "a las"/"la", or with a.m./p.m.), Bible references (Juan 3:16, 3:16-18, 1 Corintios 13:4),
+simple ordinals (1.º, 1er, 2da, 3ro ...) and $ amounts. No external dependency.
+"""
+import re
+
+_UNITS = ("cero uno dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis "
+          "diecisiete dieciocho diecinueve veinte veintiuno veintidós veintitrés veinticuatro veinticinco "
+          "veintiséis veintisiete veintiocho veintinueve").split()
+_TENS = {3: "treinta", 4: "cuarenta", 5: "cincuenta", 6: "sesenta", 7: "setenta", 8: "ochenta", 9: "noventa"}
+_HUNDREDS = {1: "ciento", 2: "doscientos", 3: "trescientos", 4: "cuatrocientos", 5: "quinientos",
+             6: "seiscientos", 7: "setecientos", 8: "ochocientos", 9: "novecientos"}
+
+
+def _below_1000(n: int) -> str:
+    if n < 30:
+        return _UNITS[n]
+    if n < 100:
+        t, u = divmod(n, 10)
+        return _TENS[t] + (" y " + _UNITS[u] if u else "")
+    if n == 100:
+        return "cien"
+    h, r = divmod(n, 100)
+    return _HUNDREDS[h] + (" " + _below_1000(r) if r else "")
+
+
+def _apocope(words: str) -> str:
+    """'uno' before mil/millón(es) -> 'un' (veintiún mil, treinta y un millones)."""
+    if words.endswith("veintiuno"):
+        return words[:-len("veintiuno")] + "veintiún"
+    if words == "uno" or words.endswith(" uno"):
+        return words[:-1]
+    return words
+
+
+def int_to_words(n: int) -> str:
+    """Spanish cardinal for any integer (masculine/neutral form)."""
+    if n < 0:
+        return "menos " + int_to_words(-n)
+    if n < 1000:
+        return _below_1000(n)
+    for size, one, many in ((10**12, "un billón", "billones"), (10**6, "un millón", "millones")):
+        if n >= size:
+            q, r = divmod(n, size)
+            head = one if q == 1 else _apocope(int_to_words(q)) + " " + many
+            return head + (" " + int_to_words(r) if r else "")
+    q, r = divmod(n, 1000)
+    head = "mil" if q == 1 else _apocope(int_to_words(q)) + " mil"
+    return head + (" " + _below_1000(r) if r else "")
+
+
+def digits_to_words(s: str) -> str:
+    """Decimal digits after the point, read as a number ("5" -> cinco, "25" -> veinticinco), leading zeros one by one."""
+    zeros = len(s) - len(s.lstrip("0"))
+    rest = s[zeros:]
+    return " ".join(["cero"] * zeros + ([int_to_words(int(rest))] if rest else []))
+
+
+_ORD = {1: ("primero", "primera", "primer"), 2: ("segundo", "segunda"), 3: ("tercero", "tercera", "tercer"),
+        4: ("cuarto", "cuarta"), 5: ("quinto", "quinta"), 6: ("sexto", "sexta"), 7: ("séptimo", "séptima"),
+        8: ("octavo", "octava"), 9: ("noveno", "novena"), 10: ("décimo", "décima")}
+
+# Numbered books: "1 Corintios" -> "Primera de Corintios"; "2 Reyes" -> "Segundo de Reyes".
+_BOOKS_F = "Corintios|Tesalonicenses|Timoteo|Pedro|Juan"
+_BOOKS_M = "Samuel|Reyes|Crónicas|Cronicas|Macabeos"
+
+_NUM = r"(?:\d{1,3}(?:[,.]\d{3})+(?!\d)|\d+)"   # 1,234 / 1.234 / 2025 (no space groups: "en 2025 300 personas")
+
+
+def _int(s: str) -> int:
+    return int(re.sub(r"[,.]", "", s))
+
+
+def _hour(h: int) -> str:
+    return "una" if h in (1, 13) else int_to_words(h % 12 if h > 12 else h)
+
+
+def _time(h: int, m: int) -> str:
+    hh = _hour(h)
+    if m == 0:
+        return hh + " en punto"
+    if m == 15:
+        return hh + " y cuarto"
+    if m == 30:
+        return hh + " y media"
+    return hh + " y " + int_to_words(m)
+
+
+def numbers_to_words(text: str) -> str:
+    t = text
+    # Numbered Bible books.
+    t = re.sub(rf"\b([1-3])\s+({_BOOKS_F})\b", lambda m: _ORD[int(m[1])][1].capitalize() + " de " + m[2], t)
+    t = re.sub(rf"\b([1-3])\s+({_BOOKS_M})\b", lambda m: _ORD[int(m[1])][0].capitalize() + " de " + m[2], t)
+    # Times: with a.m./p.m., or after "a las" / "las" / "la" / "a la".
+    def tm(m):
+        h, mi, ap = int(m[1]), int(m[2]), (m[3] or "").lower().replace(" ", "").replace(".", "")
+        s = _time(h, mi)
+        if ap == "am":
+            s += " de la mañana"
+        elif ap == "pm":
+            s += " de la noche" if h >= 7 and h < 12 else " de la tarde"
+        return s
+    t = re.sub(r"\b(\d{1,2}):([0-5]\d)\s*([ap]\.?\s?m\.?)(?=\s|$|[,;!?)])", tm, t, flags=re.I)
+    t = re.sub(r"(?<=\b[Ll]as )(\d{1,2}):([0-5]\d)()\b", tm, t)
+    t = re.sub(r"(?<=\b[Ll]a )(\d{1,2}):([0-5]\d)()\b", tm, t)
+    # Bible references chapter:verse(-verse | ,verse): "3:16" -> "tres, dieciséis"; "3:16-18" -> "... al dieciocho".
+    def ref(m):
+        s = int_to_words(int(m[1])) + ", " + int_to_words(int(m[2]))
+        if m[3]:
+            s += (" al " if m[3] in "-–" else " y ") + int_to_words(int(m[4]))
+        return s
+    t = re.sub(r"\b(\d{1,3}):(\d{1,3})(?:\s*([-–,])\s*(\d{1,3})(?![\d:]))?\b", ref, t)
+    # Ordinals: 1.º 1º 1.ª 1ª 1er 1ra 2do 2da 3ro 3er 4to 5ta ...
+    def ordn(m):
+        n, suf = int(m[1]), m[2].lower().lstrip(".")
+        if n not in _ORD:
+            return int_to_words(n)
+        forms = _ORD[n]
+        if suf in ("ª", "a", "ra", "da", "ta", "va", "na", "ma"):
+            return forms[1]
+        # primer/tercer before a noun ("el 1er día", "el 3.º lugar"), primero/tercero otherwise
+        if len(forms) == 3 and (suf == "er" or re.match(r"\s+[a-záéíóúñ]", m.string[m.end():])):
+            return forms[2]
+        return forms[0]
+    t = re.sub(r"\b(\d{1,2})(\.?[ºª°]|er|ra|ro|do|da|to|ta|vo|va|no|na|mo|ma)(?![\wáéíóú])", ordn, t)
+    # Percents and dollars.
+    t = re.sub(rf"(\d+(?:[.,]\d+)?|{_NUM})\s?%", lambda m: _num(m[1]) + " por ciento", t)
+    def usd(m):
+        whole = int_to_words(_int(m[1]))
+        s = "un dólar" if whole == "uno" else _apocope(whole) + " dólares"
+        if m[2] and int(m[2]):
+            s += " con " + int_to_words(int(m[2].ljust(2, "0"))) + " centavos"
+        return s
+    t = re.sub(rf"(?:US)?\$\s?({_NUM})(?:[.,](\d{{1,2}})(?!\d))?", usd, t)
+    # Remaining numbers: decimals, then integers (with thousands separators).
+    t = re.sub(rf"(?<![\d,.])({_NUM}(?:[.,]\d+)?)(?![\d])", lambda m: _num(m[1]), t)
+    return t
+
+
+def _num(s: str) -> str:
+    """'2025' / '2,025' / '1.500.000' / '3.5' / '3,5' -> words."""
+    m = re.fullmatch(rf"({_NUM})([.,])(\d+)", s)
+    if m and not re.fullmatch(r"\d{1,3}(?:[,.]\d{3})+", s):
+        return int_to_words(_int(m[1])) + (" punto " if m[2] == "." else " coma ") + digits_to_words(m[3])
+    if re.fullmatch(_NUM, s):
+        return int_to_words(_int(s))
+    return s

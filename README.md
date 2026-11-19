@@ -145,6 +145,8 @@ Timecodes are kept **next to** the text, never inside it:
 - `--hold-fragment 8` (default): when the gate closes or the speaker pauses mid-sentence ("It's the ..."), the unfinished
   words are not translated on their own (the small model would invent an ending); they are joined to the next speech.
   Sent alone after this many seconds with no new words, or when the input stops. `0` = old behaviour.
+- Numbers in the Spanish voice are spelled out (`svc/numbers_es.py`): "2025" -> "dos mil veinticinco", "Juan 3:16" ->
+  "Juan tres, dieciséis", "a las 10:30" -> "a las diez y media", "25%" -> "veinticinco por ciento". Captions and transcripts keep digits.
 - `--mlx-cache-gb`: cap on MLX's freed-buffer cache (default small 1.5, medium 2, large 3; `-1` = no cap).
 - Phone Wi-Fi must allow device-to-device access to the Mac (turn off client isolation on that SSID).
 

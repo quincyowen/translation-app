@@ -1,0 +1,45 @@
+"""Numbers spelled out in Spanish for the voice only (no models needed)."""
+import pathlib, sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from svc.numbers_es import int_to_words, numbers_to_words as f
+
+CARDINALS = {0: "cero", 1: "uno", 16: "dieciséis", 21: "veintiuno", 22: "veintidós", 31: "treinta y uno",
+             100: "cien", 101: "ciento uno", 500: "quinientos", 999: "novecientos noventa y nueve", 1000: "mil",
+             1990: "mil novecientos noventa", 2025: "dos mil veinticinco", 21000: "veintiún mil",
+             31000: "treinta y un mil", 101000: "ciento un mil", 1000000: "un millón",
+             1500000: "un millón quinientos mil", 21000000: "veintiún millones", 2000000000: "dos mil millones"}
+for n, w in CARDINALS.items():
+    assert int_to_words(n) == w, (n, int_to_words(n))
+
+CASES = [
+    ("En 2025 celebramos.", "En dos mil veinticinco celebramos."),
+    ("hace 2,025 años", "hace dos mil veinticinco años"),          # the LLM keeps the English separator
+    ("1.500.000 personas", "un millón quinientos mil personas"),
+    ("Juan 3:16 dice", "Juan tres, dieciséis dice"),
+    ("Romanos 8:28-30.", "Romanos ocho, veintiocho al treinta."),
+    ("Hechos 1:8.", "Hechos uno, ocho."),
+    ("1 Corintios 13:4", "Primera de Corintios trece, cuatro"),
+    ("2 Reyes 2:11", "Segundo de Reyes dos, once"),
+    ("capítulo 4, versículo 20", "capítulo cuatro, versículo veinte"),
+    ("a las 10:30", "a las diez y media"),
+    ("a las 9:00 a.m.", "a las nueve en punto de la mañana"),
+    ("a las 7:45 p.m.", "a las siete y cuarenta y cinco de la noche"),
+    ("el 25% de", "el veinticinco por ciento de"),
+    ("un 3.5 % más", "un tres punto cinco por ciento más"),
+    ("3,5 litros", "tres coma cinco litros"),
+    ("0.05", "cero punto cero cinco"),
+    ("el 1er día, la 2da vez, el 3.º lugar, quedó 1.º.", "el primer día, la segunda vez, el tercer lugar, quedó primero."),
+    ("Cuesta $1,500.50 o $1", "Cuesta mil quinientos dólares con cincuenta centavos o un dólar"),
+    ("Somos 120.", "Somos ciento veinte."),
+    ("Sin números aquí.", "Sin números aquí."),
+]
+for src, want in CASES:
+    got = f(src)
+    assert got == want, (src, got, want)
+
+# Wired into the voice text only: tts.speakable spells numbers out (after a.C./d.C.), the caption text is untouched.
+from svc.tts import speakable
+src = "Jesús nació hacia el 4 a.C.; Juan 3:16 se escribió en 2025."
+assert speakable(src) == "Jesús nació hacia el cuatro antes de Cristo; Juan tres, dieciséis se escribió en dos mil veinticinco.", speakable(src)
+assert "2025" in src
+print("numbers_es ok:", len(CARDINALS), "cardinals,", len(CASES), "phrases")
