@@ -1,4 +1,5 @@
-"""Streaming English speech recognition on Apple Silicon (parakeet-mlx)."""
+"""Streaming English speech recognition on Apple Silicon: parakeet-mlx on the GPU (default) or
+Parakeet on the Neural Engine through the Core ML helper (`backend="coreml"`, see asr_coreml.py)."""
 import collections
 import logging
 import queue
@@ -94,9 +95,19 @@ class StreamingASR:
         hold_max_s: float = 8.0,
         control=None,
         session=None,
+        backend: str = "mlx",
+        window_s: float = 14.0,
+        coreml_helper: str | None = None,
+        coreml_models: str | None = None,
+        coreml_confirm: bool = True,
     ):
         self.control = control
         self.session = session
+        self.backend = backend  # "mlx" (parakeet-mlx, GPU) or "coreml" (Neural Engine helper, see asr_coreml.py)
+        self.window_s = window_s  # coreml: seconds of audio re-transcribed every update
+        self.coreml_helper = coreml_helper
+        self.coreml_models = coreml_models
+        self.coreml_confirm = coreml_confirm  # coreml: words need two agreeing updates (see CoreMLStream)
         self.on_sentence = on_sentence
         self.model_id = model_id
         self.chunk_s = chunk_s
@@ -111,7 +122,30 @@ class StreamingASR:
         self.audio_t = 0.0  # seconds of audio consumed so far
         self.stream_t0 = 0.0  # audio time at which the current recognizer stream started
 
-    def run(self, audio_q: "queue.Queue[np.ndarray]", stop: threading.Event) -> None:
+    def _open_backend(self):
+        """Returns (open_stream, to_array, helper). open_stream() -> (ctx, clock), where clock has
+        add(chunk, to_array) and .tokens on the stream's own clock, and ctx.__exit__ ends the stream."""
+        helper = None
+        if self.backend == "coreml":
+            from . import asr_coreml
+            try:
+                helper = asr_coreml.CoreMLHelper(self.coreml_helper, self.coreml_models)
+            except Exception as e:
+                log.error("Core ML recognizer unavailable (%s) - falling back to parakeet-mlx on the GPU. "
+                          "To use the Neural Engine: native/stasr/build.sh, then main.py --asr-prepare", e)
+                self.backend = "mlx"
+            else:
+                log.info("ASR ready: Parakeet v3 on the Neural Engine (Core ML, %.0f s window, loaded in %.1fs)",
+                         self.window_s, helper.info.get("load_s", 0.0))
+
+                class _Stream:
+                    def __exit__(self, *a):
+                        pass
+
+                def open_stream():
+                    return _Stream(), asr_coreml.CoreMLStream(helper, self.window_s, agree=self.coreml_confirm)
+                return open_stream, (lambda x: x), helper
+
         import mlx.core as mx
         from parakeet_mlx import from_pretrained
 
@@ -127,6 +161,10 @@ class StreamingASR:
             ctx = model.transcribe_stream(context_size=self.context_size)
             stream = ctx.__enter__()
             return ctx, StreamClock(model, stream)
+        return open_stream, mx.array, None
+
+    def run(self, audio_q: "queue.Queue[np.ndarray]", stop: threading.Event) -> None:
+        open_stream, to_array, helper = self._open_backend()
 
         # With a speech gate, the recognizer only runs while the gate is open: on close the pending
         # audio is decoded and flushed once and the stream is closed; on open a fresh stream starts
@@ -242,7 +280,8 @@ class StreamingASR:
                     if not active:
                         if ctx is not None:  # gate just closed: decode what is buffered, flush, stop the stream
                             if buf:
-                                clock.add(np.concatenate(buf), mx.array)
+                                clock.add(np.concatenate(buf), to_array)
+                            getattr(clock, "flush", lambda: None)()  # coreml: release the last, not yet confirmed words
                             emit(final=True, hold=True)
                             ctx.__exit__(None, None, None)
                             ctx, clock = None, None
@@ -282,12 +321,13 @@ class StreamingASR:
                 pause = quiet >= self.silence_s and heard_speech
                 if buf_n < self.chunk_n and not pause:
                     continue
-                clock.add(np.concatenate(buf), mx.array)
+                clock.add(np.concatenate(buf), to_array)
                 buf, buf_n = [], 0
                 emit()
 
                 if pause:
                     # A mid-sentence pause ("It's the" ... ) is held too, and joined to what follows.
+                    getattr(clock, "flush", lambda: None)()  # coreml: release the last, not yet confirmed words
                     emit(final=True, hold=True)
                     heard_speech = False
                     # Restart the stream occasionally so a 90-minute service
@@ -309,3 +349,5 @@ class StreamingASR:
                     ctx.__exit__(None, None, None)
             except Exception:
                 pass
+            if helper is not None:
+                helper.close()

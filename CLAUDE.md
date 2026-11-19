@@ -36,7 +36,7 @@ distribution or sale.
 ## Architecture
 ```
 speaking-mic Dante ch (via DVS) -> audio_io.start_input (mix channels, resample to 16 kHz mono)
-   -> asr.StreamingASR (parakeet-mlx streaming; gate zeroes audio when mics are quiet; sentences cut by word timestamps)
+   -> asr.StreamingASR (parakeet-mlx streaming, or `--asr coreml`: Parakeet on the Neural Engine via native/stasr; gate zeroes audio when mics are quiet; sentences cut by word timestamps)
    -> pipeline.Pipeline: [translate thread] LLMTranslator (Gemma 3, mlx-lm; default) | Opus | Claude
         -> content_filter (mask for captions/transcripts, omit for voice)
       -> [voice thread] tts.KokoroTTS (default) | VoxtralTTS | SayTTS  -> PCM int16 mono 22050 Hz
@@ -51,6 +51,8 @@ speaking-mic Dante ch (via DVS) -> audio_io.start_input (mix channels, resample 
 | `svc/pipeline.py` | translate N+1 while voicing N; backlog merging (3+ EN waiting → one call; queued ES spoken together; Kokoro waits 0.35 s to join a <4-word sentence) |
 | `svc/content_filter.py` | EN+ES explicit word lists, whole word, accent-folded; `mask` (captions, files) / `omit` (voice) |
 | `svc/asr.py` | Parakeet streaming loop (context 128/128, runs only while the gate is open: flush on close, fresh stream with `stream_t0` on open, fed `--asr-preroll` 0.5 s of pre-gate audio from a ring buffer; unfinished pieces at a gate close / pause are held and joined to the next speech, `--hold-fragment` 8 s timeout), speech gate, audio clock, sentence timing; `StreamClock` fixes token times |
+| `svc/asr_coreml.py` | `--asr coreml`: `CoreMLHelper` (runs `native/stasr serve`, pipe protocol: uint32 sample count + float32 16 kHz window in, one JSON line of tokens out), `CoreMLStream` (same `add()`/`tokens` surface as `StreamClock`: re-transcribes the newest `--asr-window` 14 s every update, freezes words about to leave the window, local agreement = a word is handed out only when two consecutive updates agree, `flush()` on gate close / pause), `prepare()` for `--asr-prepare` |
+| `native/stasr/` | Swift helper (FluidAudio 0.18.3 pinned in Package.resolved, Parakeet v3 Core ML, int8-v2 encoder, CPU+Neural Engine): `stasr prepare` downloads + compiles, `stasr serve` is offline-only. `build.sh`; build output `.build/` is git-ignored |
 | `svc/segmenter.py` | Text → finished sentences with char positions (`split_spans`; `Segmenter` for append-only text) |
 | `svc/numbers_es.py` | Spells numbers out in Spanish for the voice only (`tts.speakable`): integers/years, 1,234 separators, decimals, %, $, times after "a las"/a.m./p.m., Bible refs (Juan 3:16, 8:28-30, 1 Corintios), simple ordinals; no dependency (num2words not installed) |
 | `svc/control.py` | Gate state (auto / on / off, threshold dBFS, hold time) |
@@ -105,7 +107,7 @@ Measured on the clip: max wait 11.7 s, 0 skips, 199.8 s of voice for 205 s of En
 Phone page: tested only in headless desktop Chrome (worklet path, `<audio>` playing the MediaStream, reconnect, recovery
 after suspend). Real iOS lock screen / Android background still to be checked.
 
-Tests (run each file with `.venv/bin/python`; `node tests/test_listener_core.js`; optional `tests/browser_check.py` needs playwright): `tests/test_content_filter.py`, `tests/test_pipeline.py`, `tests/test_tiers.py`, `tests/test_numbers_es.py`, `tests/test_segmenter.py`, `tests/test_control.py`, `tests/smoke_server.py`
+Tests (`tests/test_asr_coreml.py`: Core ML path with a fake helper, `STASR_TEST=1` also hits the built helper; run each file with `.venv/bin/python`; `node tests/test_listener_core.js`; optional `tests/browser_check.py` needs playwright): `tests/test_content_filter.py`, `tests/test_pipeline.py`, `tests/test_tiers.py`, `tests/test_numbers_es.py`, `tests/test_segmenter.py`, `tests/test_control.py`, `tests/smoke_server.py`
 (web hub, PIN, control endpoints), `tests/test_session_pipeline.py` (gate → ASR loop → timecodes → all session files, plus
 recognizer word revisions, gate skip/reopen, fragment hold+join / timeout / end-of-input flush and pre-roll, using a fake windowed recognizer), `tests/test_session_safety.py` (mirror copy, recording failures never raise).
 `tests/asr_check.py <recording>` measures live ASR against an offline transcript (word differences, timecodes, speed); run it
@@ -183,6 +185,18 @@ playback (iOS and Android), ClaudeTranslator, a full-length service (stream recy
 256/256 -> 128/128 (ASR RTF 0.35 -> 0.19 on M1 Max, ~1% word diff); recognizer idle while the gate is closed; auto tier
 = small (medium 1.54 s vs small 0.44 s per sentence, footprint 17.6 vs 11.7 GB); `mx.set_cache_limit` by tier +
 `mx.clear_cache()` after loads/warm-ups.
+
+**2026-11-19 Neural Engine recognizer (`--asr coreml`, default still mlx)** (M1 Max, `My_Clip_7.mp4` 3.4 min):
+asr_check word difference vs offline reference 2.2% (mlx 1.7%), 51 sentences vs 46 (mlx) / 44 (reference): the Core ML
+model breaks sentences more often (periods where mlx puts commas, e.g. "Spirit of truth. That is ..."); speed 0.15-0.17 s
+of work per s of audio (mlx 0.18) but **no GPU time**. Without local agreement a one-off misreading in a single update was
+translated ("know's" for "know what cows"); agreement fixes most of these but adds ~1.2 s (`--asr-no-confirm` turns it off;
+a misreading can still slip through on a pause flush). Full app run (small LLM + Kokoro): process GPU time 45.7 s -> 21.8 s,
+footprint 8.0 -> 6.75 GB (+ ~0.1 GB in the stasr process), MLX peak 6.9 -> 5.1 GB, translate 0.43 vs 0.42 s, EN final -> voice
+ready 0.70 vs 0.73 s; English reaches the translator ~1.4 s later than with mlx (agreement). Helper: load 0.4 s once
+compiled (`--asr-prepare` ~30 s first time), 0.17 s per 14 s window. Use `AsrModels.load(from:)`, not `loadLocal`
+(loadLocal was ~2x slower per update). Stall check (24 min of sermon audio at real-time pace, coreml recognizer only): 1197 updates, mean 0.21 s (median 0.19 s), p99 0.56 s, 9 updates over 1 s (max 3.1 s, in bursts at ~8.6, 14.3, 17.7 and 20.6 min), 45 over 0.3 s; it never fell behind overall (1436.6 s wall for 1435.4 s audio); helper memory 76-94 MB. Cause of the stalls unknown (seen once in the earlier test too); a stall only delays the sentences in flight.
+Next: try it on a 16 GB base M1/M2; consider defaulting to coreml there.
 
 **2026-11-18 pause fixes** (after the pause test: gate close after "It's the" -> the 4B model invented a sentence about the
 Holy Spirit; the fresh stream lost the start of "tension"): unfinished fragments are held at a gate close or pause and joined

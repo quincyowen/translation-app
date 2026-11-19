@@ -8,3 +8,7 @@ sessions/
 samples/
 bench/*.log
 bench/compare.*
+
+# Swift build output for the Core ML recognizer helper (native/stasr/build.sh)
+native/stasr/.build/
+native/stasr/.swiftpm/

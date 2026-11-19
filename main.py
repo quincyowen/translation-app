@@ -8,6 +8,7 @@
 import argparse
 import asyncio
 import json
+import sys
 import logging
 import os
 import queue
@@ -64,6 +65,21 @@ def parse():
     p.add_argument("--bench-json", help="write per-sentence timings and memory to this JSON file at exit")
     p.add_argument("--no-tts", action="store_true", help="captions only, no voice")
     p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--asr", choices=["mlx", "coreml"], default="mlx",
+                   help="speech recognizer: mlx = parakeet-mlx on the GPU (default); coreml = the same Parakeet v3 on "
+                        "the Neural Engine via native/stasr (no GPU time; falls back to mlx if the helper or models "
+                        "are missing)")
+    p.add_argument("--asr-window", type=float, default=14.0,
+                   help="coreml: seconds of audio re-transcribed on every update (max ~15)")
+    p.add_argument("--asr-models", help="coreml: folder holding the Core ML Parakeet v3 models "
+                                        "(default: FluidAudio's folder in ~/Library/Application Support)")
+    p.add_argument("--asr-helper", help="coreml: path to the stasr helper (default native/stasr/.build/release/stasr)")
+    p.add_argument("--asr-no-confirm", action="store_true",
+                   help="coreml: hand out words without waiting for a second update to confirm them (about 1.2 s "
+                        "less lag, but more early sentence breaks and one-off misreadings reach the translator)")
+    p.add_argument("--asr-prepare", action="store_true",
+                   help="download the Core ML models if needed, compile them for the Neural Engine, then exit "
+                        "(run once after native/stasr/build.sh so the first service starts fast)")
     p.add_argument("--asr-chunk", type=float, default=1.2,
                    help="seconds of audio per recognizer update; raise if the log warns the ASR is falling behind")
     p.add_argument("--asr-context", default="128,128",
@@ -131,6 +147,10 @@ def main():
         print(tts_mod.list_spanish_voices())
         return
 
+    if a.asr_prepare:
+        from svc.asr_coreml import prepare
+        sys.exit(0 if prepare(a.asr_helper, a.asr_models) else 1)
+
     from svc import audio_io
     from svc.asr import StreamingASR
     from svc.translate import make_translator
@@ -171,7 +191,9 @@ def main():
     asr_ctx = tuple(int(x) for x in a.asr_context.split(","))
     asr = StreamingASR(on_sentence=pipe.put, context_size=asr_ctx,
                        chunk_s=a.asr_chunk, silence_rms=a.silence_rms, pre_roll_s=a.asr_preroll,
-                       hold_max_s=a.hold_fragment, control=ctl, session=session)
+                       hold_max_s=a.hold_fragment, control=ctl, session=session,
+                       backend=a.asr, window_s=a.asr_window, coreml_helper=a.asr_helper,
+                       coreml_models=a.asr_models, coreml_confirm=not a.asr_no_confirm)
     pipe.start(stop)
     threading.Thread(target=asr.run, args=(audio_q, stop), daemon=True, name="asr").start()
 
@@ -185,7 +207,7 @@ def main():
             peak = None
         try:
             with open(a.bench_json, "w") as f:
-                json.dump({"translator": a.translator, "llm_tier": getattr(translate, "tier", None),
+                json.dump({"asr": asr.backend, "translator": a.translator, "llm_tier": getattr(translate, "tier", None),
                            "llm_model": getattr(translate, "model_id", None), "tts": a.tts,
                            "mlx_peak_gb": peak, "max_rss_gb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**30,
                            "session": str(session.dir) if session else None, "units": pipe.stats}, f, indent=1)

@@ -2,7 +2,7 @@
 sentences to an offline full-context Parakeet transcript of the same audio, and reports word
 differences, timecode error and speed (seconds of work per second of audio).
 
-    .venv/bin/python tests/asr_check.py sermon.mp4 [--chunk 1.2]
+    .venv/bin/python tests/asr_check.py sermon.mp4 [--chunk 1.2] [--asr coreml] [--save live.txt]
 
 The whole file is queued at once, so "ASR is falling behind" warnings are expected here.
 """
@@ -21,6 +21,9 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("audio")
     p.add_argument("--chunk", type=float, default=1.2)
+    p.add_argument("--asr", choices=["mlx", "coreml"], default="mlx")
+    p.add_argument("--window", type=float, default=14.0, help="coreml window seconds")
+    p.add_argument("--save", help="write the live sentences (start<TAB>text) to this file")
     a = p.parse_args()
     pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", a.audio, "-f", "f32le", "-ac", "1", "-ar", str(SAMPLE_RATE), "-"],
                          capture_output=True, check=True).stdout
@@ -38,7 +41,7 @@ def main():
     del model
 
     got = []
-    asr = StreamingASR(lambda t, s, e: got.append((s, t)), chunk_s=a.chunk)
+    asr = StreamingASR(lambda t, s, e: got.append((s, t)), chunk_s=a.chunk, backend=a.asr, window_s=a.window)
     q, stop = queue.Queue(), threading.Event()
     for i in range(0, len(audio), 1600):
         q.put(audio[i:i + 1600])
@@ -60,6 +63,9 @@ def main():
     print(f"{len(got)} live sentences ({len(reference)} reference), {len(L)} words ({len(R)} reference)")
     print(f"word differences: {err} = {100 * err / max(len(R), 1):.1f}%")
     print(f"sentence start vs reference: median {np.median(offs):+.2f} s, 90% within {np.percentile(abs(offs), 90):.2f} s")
+    print(f"recognizer: {asr.backend}")
+    if a.save:
+        pathlib.Path(a.save).write_text("".join(f"{s:.2f}\t{t}\n" for s, t in got))
     print(f"speed: {work / (len(audio) / SAMPLE_RATE):.2f} s of work per s of audio (must stay well under 1.0)")
     for op, r, l in diff:
         print(f"  {op:7s} reference: {' '.join(r)!r:45} live: {' '.join(l)!r}")

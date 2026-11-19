@@ -26,6 +26,17 @@ python main.py --list-devices
 python main.py --list-voices      # Spanish voices installed on this Mac
 ```
 
+### Optional: speech recognition on the Neural Engine (`--asr coreml`)
+Runs the same Parakeet v3 recognizer on the Mac's Neural Engine instead of the GPU, leaving the GPU to the
+translator and the voice (matters most on base M1/M2 Macs). Needs Xcode or the Command Line Tools (Swift 6):
+```bash
+native/stasr/build.sh            # builds the helper once (a few minutes; output in native/stasr/.build, not in git)
+python main.py --asr-prepare     # downloads the Core ML models once and pre-compiles them (~30 s - 2 min)
+python main.py --asr coreml ...  # use it; falls back to the normal GPU recognizer if the helper or models are missing
+```
+`--asr-window 14` (seconds re-read per update), `--asr-models <folder>`, `--asr-no-confirm` (about 1.2 s less lag,
+less accurate sentence breaks). The default stays `--asr mlx` for now.
+
 Models download on first use (Gemma, Kokoro) into `~/.cache/huggingface`. For macOS `say` voices only:
 better voices: System Settings → Accessibility → Spoken Content → System Voice → Manage Voices
 → download a Spanish (Mexico/Latin America) **Enhanced/Premium** voice, then pass its name to `--voice`.
@@ -149,6 +160,10 @@ Timecodes are kept **next to** the text, never inside it:
   "Juan tres, dieciséis", "a las 10:30" -> "a las diez y media", "25%" -> "veinticinco por ciento". Captions and transcripts keep digits.
 - `--mlx-cache-gb`: cap on MLX's freed-buffer cache (default small 1.5, medium 2, large 3; `-1` = no cap).
 - Phone Wi-Fi must allow device-to-device access to the Mac (turn off client isolation on that SSID).
+
+## Credits
+Speech recognition uses NVIDIA Parakeet TDT 0.6B v3 (CC-BY-4.0), converted for Apple devices by the mlx-community (MLX)
+and FluidInference (Core ML); the Neural Engine helper uses FluidAudio (Apache 2.0). Details: `THIRD_PARTY_NOTICES.md`.
 
 ## Status
 Tested on the dev Mac (M1 Max) with a recorded sermon: Parakeet → Gemma 3 → Kokoro runs live with no backlog
