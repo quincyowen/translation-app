@@ -103,6 +103,9 @@ queued one whenever a new unit arrived >6 s behind (Kokoro Spanish ~1.18x the En
 units always play to the end; the client only cancels whole not-started units past 20 s; reconnect keeps the queue;
 the server paces the voice (pipeline.Pacer: base --tts-speed 1.05 rising to --max-speed 1.25 with backlog, LLM asked
 for shorter renderings past --condense-at 8 s) and trims leading/trailing silence and pauses >0.3 s inside a unit.
+After trimming it adds --sentence-gap 0.4 s of silence at every sentence boundary (between merged sentences, and
+before a unit that starts right after the previous one), shrinking to 0 at 2-6 s of backlog (Melina, 2026-11-21: 4B ran
+sentences together).
 Measured on the clip: max wait 11.7 s, 0 skips, 199.8 s of voice for 205 s of English.
 Phone page: tested only in headless desktop Chrome (worklet path, `<audio>` playing the MediaStream, reconnect, recovery
 after suspend). Real iOS lock screen / Android background still to be checked.

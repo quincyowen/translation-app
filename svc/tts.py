@@ -57,6 +57,22 @@ def trim_silence(x: np.ndarray, rate: int, thresh_db: float = -45.0, pad: float 
     return x[idx]
 
 
+def split_sentences(text: str) -> list[str]:
+    """Sentences of a (possibly merged) Spanish unit, for the pause between them."""
+    return [s for s in re.split(r"(?<=[.!?…])[\"”»)]*\s+", text) if s.strip()]
+
+
+def join_with_gaps(parts: list[np.ndarray], rate: int, gap: float) -> np.ndarray:
+    """Trimmed sentence audio joined with `gap` s of silence (added after trimming, so it is never cut)."""
+    sil = np.zeros(int(round(gap * rate)), np.float32)
+    out = []
+    for k, p in enumerate(parts):
+        if k and len(sil):
+            out.append(sil)
+        out.append(p)
+    return np.concatenate(out) if out else np.zeros(0, np.float32)
+
+
 def speakable(text: str) -> str:
     """Small clean-ups so voices read sermon text well."""
     from .numbers_es import numbers_to_words
@@ -70,6 +86,7 @@ class _MlxAudioTTS:
     sample_rate = 24000
     merge_short = True   # pipeline may join very short sentences before speaking them
     adjustable_speed = False
+    sentence_gaps = True  # __call__(..., gap=s) puts s seconds of silence between sentences
 
     def _load(self, model_id):
         from mlx_audio.tts.utils import load_model
@@ -81,19 +98,31 @@ class _MlxAudioTTS:
         for r in self.model.generate(text=text, **kw):
             yield np.asarray(r.audio, dtype=np.float32), getattr(r, "sample_rate", self.sample_rate)
 
-    def __call__(self, text: str, speed: float | None = None) -> bytes:
+    def _synth(self, text, kw):
+        parts, rate = [], self.sample_rate
+        for a, rate in self._chunks(text, **kw):
+            parts.append(a)
+        return (trim_silence(np.concatenate(parts), rate) if parts else np.zeros(0, np.float32)), rate
+
+    def __call__(self, text: str, speed: float | None = None, gap: float = 0.0) -> bytes:
+        """`gap` > 0: each sentence is synthesized and trimmed on its own, then joined with `gap` s of
+        silence, so a unit of several (merged) sentences keeps a natural pause at every sentence end
+        (trim_silence would otherwise shorten it to 0.3 s or less)."""
         text = speakable(text)
         if not text:
             return b""
         kw = dict(self.kwargs)
         if speed is not None and self.adjustable_speed:
             kw["speed"] = speed
-        parts, rate = [], self.sample_rate
-        for a, rate in self._chunks(text, **kw):
-            parts.append(a)
-        if not parts:
+        sents = split_sentences(text) if gap > 0 else [text]
+        audio, rate = [], self.sample_rate
+        for s in sents:
+            a, rate = self._synth(s, kw)
+            if len(a):
+                audio.append(a)
+        if not audio:
             return b""
-        return to_pcm(trim_silence(np.concatenate(parts), rate), rate, SAMPLE_RATE, self.gain)
+        return to_pcm(join_with_gaps(audio, rate, gap), rate, SAMPLE_RATE, self.gain)
 
 
 def split_for_kokoro(text: str, max_chars: int = 180) -> str:

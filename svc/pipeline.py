@@ -14,6 +14,12 @@ near live is to produce less audio. ``Pacer`` tracks how much Spanish is queued 
 (up to ``max_speed``, default 1.25) while behind, easing back to the base speed once caught up. Past
 ``condense_at`` seconds of backlog the LLM translator is asked for a shorter rendering. The TTS also trims
 leading/trailing silence and shortens long pauses inside each unit.
+
+Sentence gap: when Spanish runs back to back (queued or merged sentences), it sounds rushed. Every sentence
+boundary gets ``sentence_gap`` s of silence (default 0.4): between sentences inside a unit (the TTS joins
+separately trimmed sentences with it) and before a unit that starts right after the previous one (leading
+silence, only as much as the voice has not already been idle). The gap shrinks linearly to 0 between
+``gap_low`` and ``gap_high`` s of backlog, so it never adds lag while the voice is behind.
 """
 import logging
 import queue
@@ -57,7 +63,8 @@ class Pacer:
 class Pipeline:
     def __init__(self, translate, speak=None, hub=None, session=None, control=None, out=None, cfilter=None,
                  short_words: int = 4, short_wait: float = 0.35, merge_at: int = 3,
-                 base_speed: float = 1.0, max_speed: float = 1.25, condense_at: float = 8.0, rate: int = 22050):
+                 base_speed: float = 1.0, max_speed: float = 1.25, condense_at: float = 8.0, rate: int = 22050,
+                 sentence_gap: float = 0.4, gap_low: float = 2.0, gap_high: float = 6.0):
         self.translate, self.speak, self.hub, self.session = translate, speak, hub, session
         self.ctl, self.out = control, out
         self.f = cfilter or NoFilter()
@@ -71,6 +78,12 @@ class Pipeline:
         self.condense_at = condense_at
         self.rate = rate
         self.play_end = 0.0          # monotonic time the last sent unit finishes at real-time playback
+        self.sentence_gap, self.gap_low, self.gap_high = max(0.0, sentence_gap), gap_low, gap_high
+
+    def gap_for(self, backlog: float) -> float:
+        """Silence between sentences: full `sentence_gap` up to gap_low s behind, 0 from gap_high s."""
+        frac = min(1.0, max(0.0, (backlog - self.gap_low) / max(1e-6, self.gap_high - self.gap_low)))
+        return round(self.sentence_gap * (1.0 - frac), 3)
 
     def backlog(self, now: float | None = None) -> float:
         now = time.monotonic() if now is None else now
@@ -150,17 +163,25 @@ class Pipeline:
     def _emit(self, items):
         pcm, t_tts, speed = None, 0.0, self.pacer.speed
         wait = self.backlog()   # how long this unit waits behind earlier Spanish before it can start
+        gap = self.gap_for(wait)
         text = " ".join(i["voice"] for i in items if i["voice"])
         if self.speak is not None and text:
             t0 = time.monotonic()
             speed = self.pacer.update(wait)
+            kw = {}
             if getattr(self.speak, "adjustable_speed", False):
-                pcm = self.speak(text, speed=speed)
-            else:
-                pcm = self.speak(text)
+                kw["speed"] = speed
+            if getattr(self.speak, "sentence_gaps", False):
+                kw["gap"] = gap
+            pcm = self.speak(text, **kw)
             t_tts = time.monotonic() - t0
             if pcm:
                 now = time.monotonic()
+                if self.play_end > 0 and gap > 0:
+                    # Leading silence so this unit doesn't start right on the end of the previous one;
+                    # only the part of the gap the voice hasn't already been idle for.
+                    lead = max(0.0, gap - max(0.0, now - self.play_end))
+                    pcm = b"\x00\x00" * int(round(lead * self.rate)) + pcm
                 self.play_end = max(now, self.play_end) + len(pcm) / 2 / self.rate
             if pcm:
                 if self.hub:
@@ -173,10 +194,10 @@ class Pipeline:
                 self.session.add_segment(i["en"], i["es"], i["ts"], i["te"], pcm if k == 0 else None,
                                          en_raw=i["en_raw"], es_raw=i["es_raw"])
             log.info("EN: %s\nES: %s   [translate %.2fs, voice %.2fs, total %.2fs, waiting: %d EN / %d ES, "
-                     "voice backlog %.1fs, speed %.2f]",
+                     "voice backlog %.1fs, speed %.2f, gap %.2fs]",
                      i["en"], i["es"], i["t_translate"], t_tts if k == 0 else 0.0, now - i["t_in"],
-                     self.sentence_q.qsize(), self.voice_q.qsize(), self.backlog(now), speed)
+                     self.sentence_q.qsize(), self.voice_q.qsize(), self.backlog(now), speed, gap)
         self.stats.append(dict(n=len(items), translate=[i["t_translate"] for i in items], tts=t_tts,
                                audio_s=(len(pcm) / 2 / 22050) if pcm else 0.0,
                                total=[now - i["t_in"] for i in items], chars=len(text),
-                               speed=speed, wait=wait, backlog=self.backlog(now)))
+                               speed=speed, wait=wait, backlog=self.backlog(now), gap=gap))

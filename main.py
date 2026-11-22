@@ -46,6 +46,9 @@ def parse():
                    help="Kokoro base speaking speed (default 1.05); raised automatically while the voice is behind")
     p.add_argument("--max-speed", type=float, default=1.25,
                    help="highest speed the catch-up may use (Kokoro); set equal to --tts-speed to disable")
+    p.add_argument("--sentence-gap", type=float, default=0.4,
+                   help="seconds of silence between Spanish sentences (shrinks to 0 while the voice is 2-6 s behind; "
+                        "0 = off)")
     p.add_argument("--condense-at", type=float, default=8.0,
                    help="seconds of queued Spanish after which the LLM is asked for shorter translations")
     p.add_argument("--translator", choices=["llm", "opus", "claude"], default="llm",
@@ -186,7 +189,8 @@ def main():
         out = audio_io.DeviceOutput(tts_mod.SAMPLE_RATE, dev(a.output_device), a.output_channel)
 
     pipe = Pipeline(translate, speak, hub, session, ctl, out, cfilter, base_speed=a.tts_speed,
-                    max_speed=a.max_speed, condense_at=a.condense_at, rate=tts_mod.SAMPLE_RATE)
+                    max_speed=a.max_speed, condense_at=a.condense_at, rate=tts_mod.SAMPLE_RATE,
+                    sentence_gap=a.sentence_gap)
 
     asr_ctx = tuple(int(x) for x in a.asr_context.split(","))
     asr = StreamingASR(on_sentence=pipe.put, context_size=asr_ctx,
