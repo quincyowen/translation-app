@@ -16,7 +16,14 @@ audio after them the newest words, and whether a sentence ends there, change fro
 update; agreement costs ~1.2 s of extra lag (`--asr-no-confirm` turns it off).
 Gate, pre-roll, held fragments and flushing are unchanged: a gate opening starts a fresh
 CoreMLStream (pre-roll audio first), a gate closing decodes what is buffered and flushes.
+
+Stalls: the Neural Engine is shared. When macOS runs Apple Intelligence (notification/mail summaries,
+Writing Tools) an update can take 2-3 s instead of ~0.2 s (reproduced with Apple's on-device model:
+2.7-3.3 s per update while it generates). The helper runs at user-interactive priority, which caps
+that at ~3 s (9.5 s at default priority under continuous load) but cannot remove it; a warning is
+logged, and on the service Mac Apple Intelligence (or at least notification summaries) should be off.
 """
+import time
 import json
 import logging
 import os
@@ -62,6 +69,7 @@ class CoreMLHelper:
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, bufsize=0)
         self._stderr: list[str] = []
+        self._busy_warned = 0.0
         threading.Thread(target=self._drain, daemon=True, name="stasr-log").start()
         self.lock = threading.Lock()
         self._args = (helper, models, precision, units, ready_timeout)
@@ -106,7 +114,12 @@ class CoreMLHelper:
         msg = json.loads(line)
         if "error" in msg:
             raise HelperError(msg["error"])
-        return [Token(t, s, max(0.0, e - s)) for t, s, e in msg["tokens"]], float(msg.get("ms", 0.0))
+        ms = float(msg.get("ms", 0.0))
+        if ms > 1500 and time.monotonic() - self._busy_warned > 60:
+            self._busy_warned = time.monotonic()
+            log.warning("Neural Engine busy: a recognizer update took %.1f s (usually Apple Intelligence on this Mac; "
+                        "turn it off, or at least notification summaries, for services)", ms / 1000)
+        return [Token(t, s, max(0.0, e - s)) for t, s, e in msg["tokens"]], ms
 
     def restart(self):
         self.close()

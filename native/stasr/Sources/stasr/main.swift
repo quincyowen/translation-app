@@ -4,7 +4,9 @@
 //                                  and run one warm-up pass (the one-time compile can take ~1-2 minutes)
 //   stasr serve   [--models DIR]   offline only: load the models (never downloads) and answer requests
 //
-// Options: --precision int8-v2|int8 (encoder file, default int8-v2), --units ane|gpu|cpu|all (default ane).
+// Options: --precision int8-v2|int8 (encoder file, default int8-v2), --units ane|gpu|cpu|all (default ane),
+//          --qos interactive|default (default interactive: recognition runs at user-interactive priority with a
+//          latency-critical activity, so Apple Intelligence work on the Neural Engine doesn't hold it up for seconds).
 //
 // serve protocol (stdin/stdout, one request at a time):
 //   on start  -> one JSON line {"ready": true, ...} or {"error": "..."} and exit code 1
@@ -51,6 +53,15 @@ guard let precision = ParakeetEncoderPrecision(rawValue: opt("--precision") ?? "
 }
 let unitsMap: [String: MLComputeUnits] = ["ane": .cpuAndNeuralEngine, "gpu": .cpuAndGPU, "cpu": .cpuOnly, "all": .all]
 guard let units = unitsMap[opt("--units") ?? "ane"] else { reply(["error": "unknown --units"]); exit(2) }
+let interactive = (opt("--qos") ?? "interactive") != "default"
+var activity: NSObjectProtocol?
+if interactive {
+    // A command-line helper otherwise runs at default QoS; Neural Engine requests inherit the caller's priority,
+    // and the system's own model work (notification summaries etc.) then gets in front of each update.
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+    activity = ProcessInfo.processInfo.beginActivity(
+        options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled], reason: "live speech recognition")
+}
 let modelsDir = opt("--models").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
     ?? AsrModels.defaultCacheDirectory(for: version)
 
@@ -64,6 +75,7 @@ func readExactly(_ n: Int) -> Data? {
     return out
 }
 
+func run() async {
 do {
     if command == "prepare" {
         log("models folder: \(modelsDir.path)")
@@ -124,3 +136,5 @@ do {
     fflush(stdout)
     exit(1)
 }
+}
+await Task(priority: interactive ? .high : .medium) { await run() }.value
