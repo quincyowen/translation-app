@@ -20,7 +20,7 @@ def words(s):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("audio")
-    p.add_argument("--chunk", type=float, default=1.2)
+    p.add_argument("--chunk", type=float, default=None, help="default: 1.2 mlx, 0.6 coreml")
     p.add_argument("--asr", choices=["mlx", "coreml"], default="mlx")
     p.add_argument("--window", type=float, default=14.0, help="coreml window seconds")
     p.add_argument("--save", help="write the live sentences (start<TAB>text) to this file")

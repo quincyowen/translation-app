@@ -160,3 +160,12 @@ if __name__ == "__main__":
     test_one_off_misreading_is_not_sent()
     test_missing_helper_falls_back_to_mlx()
     test_real_helper()
+
+# Update interval: coreml defaults to 0.6 s (two agreeing updates come sooner), mlx stays 1.2 s, and a coreml
+# request that falls back to mlx gets the mlx interval (resolved in run() once the backend is final).
+from svc.asr import StreamingASR, default_chunk_s
+assert default_chunk_s("coreml") == 0.6 and default_chunk_s("mlx") == 1.2
+assert StreamingASR(lambda *a: None, backend="coreml").chunk_n == int(0.6 * 16000)
+assert StreamingASR(lambda *a: None).chunk_n == int(1.2 * 16000)
+assert StreamingASR(lambda *a: None, chunk_s=0.4, backend="coreml").chunk_n == int(0.4 * 16000)
+print("chunk defaults ok")

@@ -27,6 +27,13 @@ def ends_sentence(text: str) -> bool:
     return bool(_SENT_DONE.search(text))
 
 
+def default_chunk_s(backend: str) -> float:
+    """Seconds of audio per recognizer update when --asr-chunk is not given. coreml: 0.6 s - its words wait for two
+    agreeing updates, so a shorter update cuts that wait (sermon clip: lag 2.7 -> 1.6-2.4 s, same words, Neural
+    Engine work 0.13 -> 0.25 s per s of audio). mlx: 1.2 s (GPU time matters more there)."""
+    return 0.6 if backend == "coreml" else 1.2
+
+
 class StreamClock:
     """Puts parakeet-mlx streaming token times on the stream's own clock.
 
@@ -86,7 +93,7 @@ class StreamingASR:
         self,
         on_sentence: Callable[[str, float, float], None],
         model_id: str = "mlx-community/parakeet-tdt-0.6b-v3",
-        chunk_s: float = 1.2,
+        chunk_s: float | None = None,  # None = default_chunk_s(backend)
         silence_rms: float = 0.004,
         silence_s: float = 1.2,
         recycle_s: float = 300.0,
@@ -111,7 +118,7 @@ class StreamingASR:
         self.on_sentence = on_sentence
         self.model_id = model_id
         self.chunk_s = chunk_s
-        self.chunk_n = int(chunk_s * SAMPLE_RATE)
+        self.chunk_n = int((chunk_s or default_chunk_s(backend)) * SAMPLE_RATE)
         self.silence_rms = silence_rms
         self.silence_s = silence_s
         self.recycle_s = recycle_s
@@ -165,6 +172,8 @@ class StreamingASR:
 
     def run(self, audio_q: "queue.Queue[np.ndarray]", stop: threading.Event) -> None:
         open_stream, to_array, helper = self._open_backend()
+        if self.chunk_s is None:  # backend is final now (coreml may have fallen back to mlx)
+            self.chunk_n = int(default_chunk_s(self.backend) * SAMPLE_RATE)
 
         # With a speech gate, the recognizer only runs while the gate is open: on close the pending
         # audio is decoded and flushed once and the stream is closed; on open a fresh stream starts

@@ -84,8 +84,9 @@ def parse():
     p.add_argument("--asr-prepare", action="store_true",
                    help="download the Core ML models if needed, compile them for the Neural Engine, then exit "
                         "(run once after native/stasr/build.sh so the first service starts fast)")
-    p.add_argument("--asr-chunk", type=float, default=1.2,
-                   help="seconds of audio per recognizer update; raise if the log warns the ASR is falling behind")
+    p.add_argument("--asr-chunk", type=float, default=None,
+                   help="seconds of audio per recognizer update (default 1.2 for mlx, 0.6 for coreml); raise if the "
+                        "log warns the ASR is falling behind")
     p.add_argument("--asr-context", default="128,128",
                    help="recognizer left,right context in encoder frames (80 ms each); 128,128 (~10 s window) is about "
                         "half the work of 256,256 with ~1%% word difference")
