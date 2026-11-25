@@ -30,7 +30,8 @@ class OpusTranslator:
         batch = self.tok([en], return_tensors="pt", padding=True, truncation=True, max_length=256)
         with self.torch.no_grad():
             out = self.model.generate(**batch, num_beams=self.beams, max_new_tokens=256)
-        return self.tok.batch_decode(out, skip_special_tokens=True)[0].strip()
+        s = self.tok.batch_decode(out, skip_special_tokens=True)[0].strip()
+        return fix_opus_dates(s)
 
 
 SYSTEM = """You are a live simultaneous interpreter at an English-language church service.
@@ -222,6 +223,14 @@ def clean_output(s: str) -> str:
     s = re.sub(r"\*+", "", s)
     if len(s) > 1 and s[0] in "\"'«“" and s[-1] in "\"'»”":
         s = s[1:-1].strip()
+    return s
+
+
+def fix_opus_dates(s: str) -> str:
+    """Opus-MT writes '4 A.C.' / '57 D.C.'; the app's style is 'a.C.' and 'd.C.' like the LLM prompt asks."""
+    import re
+    s = re.sub(r"(\d)\s*[Aa]\.\s?C\.", r"\1 a.C.", s)   # only after a year, so "Washington D.C." stays
+    s = re.sub(r"(\d)\s*[Dd]\.\s?C\.", r"\1 d.C.", s)
     return s
 
 

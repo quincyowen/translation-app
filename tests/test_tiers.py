@@ -18,3 +18,9 @@ for prompt in (LLM_SYSTEM, SYSTEM):
     assert "translate only the words given" in low, prompt
     assert "fragment" in low and "never complete" in low and "pad" in low and "invent" in low, prompt
 print("prompt fragment rule ok")
+
+# Opus-MT date style (lighter translator): "4 A.C." -> "4 a.C.", but "Washington D.C." is left alone.
+from svc.translate import fix_opus_dates
+assert fix_opus_dates("alrededor del 4 A.C., y del 57 D. C.") == "alrededor del 4 a.C., y del 57 d.C."
+assert fix_opus_dates("Washington D.C.") == "Washington D.C."
+print("opus dates ok")

@@ -52,8 +52,9 @@ def parse():
     p.add_argument("--condense-at", type=float, default=8.0,
                    help="seconds of queued Spanish after which the LLM is asked for shorter translations")
     p.add_argument("--translator", choices=["llm", "opus", "claude"], default="llm",
-                   help="llm = offline local Gemma 3 (default); opus = offline, small, literal; "
-                        "claude = API, needs ANTHROPIC_API_KEY")
+                   help="llm = offline local Gemma 3 (default); opus = offline Opus-MT, lightest option for 8-16 GB "
+                        "Macs (runs on the CPU, about 1 GB, leaves the GPU to speech and voice) but more literal and "
+                        "uses tú; claude = API, needs ANTHROPIC_API_KEY")
     p.add_argument("--llm-tier", choices=["auto", "large", "medium", "small"], default="auto",
                    help="local model size; auto = small (Gemma 3 4B, fastest, ~6-7 GB). medium (12B, needs >=24 GB) and "
                         "large (27B, needs >=48 GB) are better translators but much slower and only used when chosen here")
@@ -180,6 +181,11 @@ def main():
     cfilter = NoFilter() if a.no_filter else ContentFilter(a.filter_words)
     mlx_cache_limit(a)
     t_load = time.monotonic()
+    if a.translator == "llm":
+        from svc.translate import memory_gb
+        if memory_gb() < 12:
+            log.warning("This Mac has %.0f GB of memory; if the Spanish voice falls behind, try --translator opus "
+                        "(lighter, runs on the CPU)", memory_gb())
     translate = make_translator(a.translator, a.glossary, a.llm_tier, a.llm_model)
     speak = None if a.no_tts else tts_mod.make_tts(a.tts, a.voice, a.tts_speed)
     clear_mlx_cache()  # load + warm-up buffers
