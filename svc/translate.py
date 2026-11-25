@@ -1,6 +1,6 @@
 """English -> Spanish translation.
 
-``OpusTranslator`` is fully offline (Helsinki-NLP Opus-MT).
+``OpusTranslator`` is fully offline (Helsinki-NLP Opus-MT) and the lighter option for 8-16 GB Macs (--translator opus).
 ``LLMTranslator`` is offline too: a local Gemma 3 instruction model through mlx-lm, sized to the Mac's
 memory: small 4B by default (auto); medium 12B (>= 24 GB) and large 27B (>= 48 GB) only via --llm-tier. It follows the sermon rules
 (usted, RV1960, a.C./d.C., glossary) far better than Opus-MT.

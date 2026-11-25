@@ -24,3 +24,7 @@ from svc.translate import fix_opus_dates
 assert fix_opus_dates("alrededor del 4 A.C., y del 57 D. C.") == "alrededor del 4 a.C., y del 57 d.C."
 assert fix_opus_dates("Washington D.C.") == "Washington D.C."
 print("opus dates ok")
+
+import svc.translate
+assert "lighter option" in svc.translate.__doc__
+print("docstring ok")
