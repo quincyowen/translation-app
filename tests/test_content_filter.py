@@ -35,4 +35,25 @@ with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as t:
     t.write("# local additions\nfrick\n")
 f3 = ContentFilter(extra_file=t.name)
 assert f3.mask("oh frick") == "oh f****"
+# a unit that was only an explicit word speaks nothing (no bare "!" or "." for the voice)
+for only in ["Damn!", "¡Mierda!", "Hijo de puta.", "Fuck.", ""]:
+    assert f.omit(only) == "", (only, f.omit(only))
+# captions still show the masked word
+assert f.mask("Damn!") == "D***!"
+assert f.mask("Hijo de puta.") == "H*** ** ****."
+# more whole-word / case / accent checks
+assert f.has("CABRÓN") and f.mask("CABRÓN") == "C*****"
+assert f.mask("FUCKING hell") == "F****** hell" and f.omit("FUCKING hell") == "hell"
+assert f.mask("Mierda mierda") == "M***** m*****"
+assert f.omit("holy shit!") == "holy!"
+assert f.omit("¿Qué carajo?") == "¿Qué?"
+assert f.omit("Es, mierda, verdad.") == "Es, verdad."
+for clean in ["pisto", "a cocky man", "damnation", "bastard"]:
+    assert not f.has(clean) and f.omit(clean) == clean, clean
+# a missing extra-words file is ignored, the built-in list still works
+assert ContentFilter(extra_file="/nonexistent/words.txt").has("fuck")
+# NoFilter passes text through untouched
+from svc.content_filter import NoFilter
+nf = NoFilter()
+assert nf.has("fuck") is False and nf.mask("fuck") == "fuck" and nf.omit("fuck") == "fuck"
 print("content filter ok")

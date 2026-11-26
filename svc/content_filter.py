@@ -93,6 +93,9 @@ class ContentFilter:
         s = re.sub(r"([,;:])\s*[,;:]+", r"\1", s)
         s = re.sub(r"\s{2,}", " ", s).strip()
         s = re.sub(r"^[,;:]\s*", "", s)
+        # nothing left but punctuation (e.g. "Damn!" -> "!" ): speak nothing
+        if not any(c.isalnum() for c in s):
+            return ""
         return s
 
 
