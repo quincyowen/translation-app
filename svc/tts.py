@@ -59,7 +59,7 @@ def trim_silence(x: np.ndarray, rate: int, thresh_db: float = -45.0, pad: float 
 
 def split_sentences(text: str) -> list[str]:
     """Sentences of a (possibly merged) Spanish unit, for the pause between them."""
-    return [s for s in re.split(r"(?<=[.!?…])[\"”»)]*\s+", text) if s.strip()]
+    return [s for s in re.split(r"(?<=[.!?…][\"”»)])\s+|(?<=[.!?…])\s+", text) if s.strip()]
 
 
 def join_with_gaps(parts: list[np.ndarray], rate: int, gap: float) -> np.ndarray:
