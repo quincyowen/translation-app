@@ -219,7 +219,8 @@ class LLMTranslator:
 def clean_output(s: str) -> str:
     import re
     s = s.strip().split("\n")[0].strip()
-    s = re.sub(r"^(?:Spanish|Español|Traducción|Translation)\s*:\s*", "", s, flags=re.I)
+    s = re.sub(r"^(?:Spanish translation|Translation to Spanish|Traducción al español|Spanish|Español|Traducción"
+               r"|Translation)\s*:\s*", "", s, flags=re.I)
     s = re.sub(r"\*+", "", s)
     if len(s) > 1 and s[0] in "\"'«“" and s[-1] in "\"'»”":
         s = s[1:-1].strip()
