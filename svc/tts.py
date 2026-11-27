@@ -77,6 +77,10 @@ def speakable(text: str) -> str:
     """Small clean-ups so voices read sermon text well."""
     from .numbers_es import numbers_to_words
     t = text.replace("a.C.", "antes de Cristo").replace("d.C.", "después de Cristo")
+    t = re.sub(r"\bvv\.\s*(?=\d)", "versículos ", t)  # Bible/book abbreviations before a number
+    t = re.sub(r"\bv\.\s*(?=\d)", "versículo ", t)
+    t = re.sub(r"\bcap\.\s*(?=\d)", "capítulo ", t)
+    t = re.sub(r"\bpág\.\s*(?=\d)", "página ", t)
     t = numbers_to_words(t)  # "2025" -> "dos mil veinticinco": voice only, captions keep the digits
     t = re.sub(r"\s*&(?:amp;)?\s*", " y ", t)  # "Pedro & Juan" / "&amp;" -> "Pedro y Juan"
     t = re.sub(r"</?[A-Za-z][A-Za-z0-9]*\s*/?>", " ", t)  # HTML-style tags like <i> </i> <br/>: drop the whole tag
