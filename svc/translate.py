@@ -27,10 +27,15 @@ class OpusTranslator:
         self.beams = beams
 
     def __call__(self, en: str, history: list[str]) -> str:
-        batch = self.tok([en], return_tensors="pt", padding=True, truncation=True, max_length=256)
+        import re
+        # Several sentences (a merged backlog) go in as one batch of single sentences: Marian tends to drop a
+        # sentence from long multi-sentence input. No split after a title or an initial ("Mr.", "C.").
+        parts = [p for p in re.split(r"(?<=[.!?…])(?<!\b[A-Z]\.)(?<!\b(?:Mr|Dr|St|Jr|Sr)\.)(?<!\bMrs\.)\s+",
+                                     en.strip()) if p] or [en]
+        batch = self.tok(parts, return_tensors="pt", padding=True, truncation=True, max_length=256)
         with self.torch.no_grad():
             out = self.model.generate(**batch, num_beams=self.beams, max_new_tokens=256)
-        s = self.tok.batch_decode(out, skip_special_tokens=True)[0].strip()
+        s = " ".join(x.strip() for x in self.tok.batch_decode(out, skip_special_tokens=True))
         return fix_opus_dates(s)
 
 
