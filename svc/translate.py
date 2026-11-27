@@ -236,6 +236,13 @@ def clean_output(s: str) -> str:
     # Keep a translation the model wrapped over several lines (no words lost), but stop at a blank line or at a
     # line that starts a note, a label, an alternative, a list item or an explanation.
     lines = [ln.strip() for ln in s.strip().split("\n")]
+    # a label alone on the first line ("Spanish translation:", then maybe a blank line): the answer is below it
+    if len(lines) > 1 and re.fullmatch(r"(?:Spanish translation|Translation to Spanish|Traducción al español|Spanish"
+                                       r"|Español|Traducción|Translation|Here is the translation"
+                                       r"|Aquí está la traducción)\s*:", lines[0], re.I):
+        lines = lines[1:]
+        while len(lines) > 1 and not lines[0]:
+            lines.pop(0)
     keep = lines[:1]
     for ln in lines[1:]:
         if not ln or re.match(r"[(\[]|[-–•*]|(?:Nota|Note|N\. ?del ?T\.|Explicación|Explanation|Translation"
