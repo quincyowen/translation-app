@@ -104,7 +104,6 @@ def _time(h: int, m: int) -> str:
 
 def numbers_to_words(text: str) -> str:
     t = text
-    # Expand book abbreviations before numbered books.
     t = _BOOK_ABBR_RX.sub(lambda m: _BOOK_ABBR[m[1]], t)  # "Jn. 3:16" -> "Juan 3:16" (before the numbered books)
     # Numbered Bible books.
     t = re.sub(rf"\b([1-3])\s+({_BOOKS_F})\b", lambda m: _ORD[int(m[1])][1].capitalize() + " de " + m[2], t)

@@ -87,8 +87,7 @@ for bad in ["el culo", "una cagada", "me cago en todo", "qué pelotudo", "boludo
 assert f.mask("una cagada") == "una c*****"
 for clean in ["ridículo", "vehículo", "Jotam", "pollo", "joven", "cultos"]:
     assert not f.has(clean), clean
-
-# chat abbreviations and "!\" spellings
+# chat abbreviations and "!" spellings
 f = ContentFilter()
 for bad in ["wtf", "WTF is this", "stfu", "sh!t", "b!tches", "hdp", "ptm", "ctm"]:
     assert f.has(bad), bad
