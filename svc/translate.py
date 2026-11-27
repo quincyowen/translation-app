@@ -224,7 +224,8 @@ def clean_output(s: str) -> str:
     s = re.sub(r"^(?:(?:Sure|Claro|Of course|Por supuesto)[!,.]?\s*)?(?:Here is|Here's|Aquí está|Aquí tienes|La)"
                r"(?: the| la)?(?: Spanish)? (?:translation|traducción)(?: al español| in Spanish)?(?: es)?\s*:\s*",
                "", s, flags=re.I)  # chatter in front of the answer ("Here is the translation: ...")
-    s = re.sub(r"\s*\((?:Nota|Note)\s*:[^)]*\)\s*$", "", s)  # a trailing "(Nota: ...)" from the model
+    # a trailing translator's note from the model, any case, in ( ) or [ ]: "(Nota: ...)", "[N. del T.: ...]"
+    s = re.sub(r"\s*[(\[](?:Nota|Note|N\. ?del ?T\.)\s*:[^)\]]*[)\]]\s*$", "", s, flags=re.I)
     s = re.sub(r"\*+", "", s)
     s = re.sub(r"^[-–•]\s+", "", s.strip())  # a list bullet in front of the answer, not a dialogue dash
     if len(s) > 1 and s[0] in "\"'«“" and s[-1] in "\"'»”":
