@@ -59,7 +59,8 @@ def trim_silence(x: np.ndarray, rate: int, thresh_db: float = -45.0, pad: float 
 
 def split_sentences(text: str) -> list[str]:
     """Sentences of a (possibly merged) Spanish unit, for the pause between them."""
-    return [s for s in re.split(r"(?<=[.!?…][\"”»)])\s+|(?<=[.!?…])\s+", text) if s.strip()]
+    # no split after a lone letter and a full stop ("p. m.", "C. S. Lewis"): an abbreviation, not an ending
+    return [s for s in re.split(r"(?<=[.!?…][\"”»)])\s+|(?<=[.!?…])(?<!\b[^\W\d_]\.)\s+", text) if s.strip()]
 
 
 def join_with_gaps(parts: list[np.ndarray], rate: int, gap: float) -> np.ndarray:
@@ -135,7 +136,7 @@ def split_for_kokoro(text: str, max_chars: int = 180) -> str:
     """Kokoro's Spanish (espeak) path does not chunk long input and may truncate it: put each sentence, and
     each comma-part of a very long sentence, on its own line."""
     lines = []
-    for sent in re.split(r"(?<=[.!?…;:])\s+", text):
+    for sent in re.split(r"(?<=[.!?…;:])(?<!\b[^\W\d_]\.)\s+", text):  # not after "p." / "C." (initials)
         while len(sent) > max_chars:
             cut = sent.rfind(",", 0, max_chars)
             cut = cut if cut > 40 else sent.rfind(" ", 0, max_chars)
