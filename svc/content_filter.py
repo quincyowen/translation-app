@@ -34,6 +34,7 @@ ES = [
     r"culero\w*", r"culer[ao]s?", r"maric[oa]n\w*", r"marica\w*", r"pinche\w*", r"cojon\w*",
     r"huev[oó]n\w*", r"gilipollas", r"malparid\w*", r"mamon\w*", r"pija", r"pijas",
     r"zorra\w*", r"ramera(?:s)?", r"porno\w*", r"maldit[oa] sea", r"comemierd\w*", r"puneta\w*", r"mamaguev\w*",
+    r"culo(?:s)?", r"cagad[oa]s?", r"cagar", r"me cago", r"pelotud\w*", r"bolud\w*", r"joto(?:s)?", r"cojud\w*",
     r"m\*+erd\w*", r"m\*+rd\w*", r"p\*+t[oa]s?", r"p\*+nche\w*", r"pend\*+j\w*",  # self-censored ("m*erda", "p*ta")
 ]
 # NOTE: "ramera" is used by the RV1960 (Rahab, Rev 17); it is listed because the translator could pick it
