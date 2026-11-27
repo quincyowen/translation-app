@@ -42,4 +42,12 @@ from svc.tts import speakable
 src = "Jesús nació hacia el 4 a.C.; Juan 3:16 se escribió en 2025."
 assert speakable(src) == "Jesús nació hacia el cuatro antes de Cristo; Juan tres, dieciséis se escribió en dos mil veinticinco.", speakable(src)
 assert "2025" in src
+
+# minus signs are spoken; ranges and verse spans are unchanged
+assert f("-5 grados") == "menos cinco grados", f("-5 grados")
+assert f("a −10 grados") == "a menos diez grados", f("a −10 grados")
+assert f("temperatura de -2,5") == "temperatura de menos dos coma cinco", f("temperatura de -2,5")
+assert f("3-4 veces") == "tres-cuatro veces", f("3-4 veces")
+assert f("Romanos 8:28-30.") == "Romanos ocho, veintiocho al treinta."
+
 print("numbers_es ok:", len(CARDINALS), "cardinals,", len(CASES), "phrases")
