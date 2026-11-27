@@ -126,6 +126,19 @@ class Pipeline:
         return self.sentence_q.empty() and self.voice_q.empty() and not getattr(self, "_busy", False)
 
     # ---- translator thread --------------------------------------------
+    def _translate_retry(self, en: str) -> str:
+        """Translate; after an error or an empty answer try once more without the earlier sentences as context,
+        so a passing glitch (or a confusing context) does not drop the sentence."""
+        try:
+            es = self.translate(en, self.history[-2:])
+        except Exception:
+            log.exception("Translation failed, trying once more: %s", en)
+            es = ""
+        if not (es or "").strip() and any(c.isalnum() for c in en):
+            log.warning("Empty translation, trying once more without context: %s", en)
+            es = self.translate(en, [])
+        return es or ""
+
     def _translator(self):
         while not self.stop.is_set():
             try:
@@ -148,7 +161,7 @@ class Pipeline:
                 t0 = time.monotonic()
                 if hasattr(self.translate, "concise"):
                     self.translate.concise = self.backlog(t0) > self.condense_at
-                es = self.translate(en, self.history[-2:])
+                es = self._translate_retry(en)
                 t_tr = time.monotonic() - t0
                 self.history.append(en)
                 item = dict(en_raw=en, es_raw=es, en=self.f.mask(en), es=self.f.mask(es), voice=self.f.omit(es),
