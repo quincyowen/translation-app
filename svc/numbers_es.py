@@ -139,10 +139,9 @@ def numbers_to_words(text: str) -> str:
             s += " con " + int_to_words(int(m[2].ljust(2, "0"))) + " centavos"
         return s
     t = re.sub(rf"(?:US)?\$\s?({_NUM})(?:[.,](\d{{1,2}})(?!\d))?", usd, t)
-    # Remaining numbers: decimals, then integers (with thousands separators).
-    # A minus sign right before a number that is not part of a range ("-5 grados", not "3-4"):
-    # "menos".
+    # A minus sign right before a number that is not part of a range ("-5 grados", not "3-4"): "menos".
     t = re.sub(r"(?<![\w.,:])[-−](?=\d)", "menos ", t)
+    # Remaining numbers: decimals, then integers (with thousands separators).
     t = re.sub(rf"(?<![\d,.])({_NUM}(?:[.,]\d+)?)(?![\d])", lambda m: _num(m[1]), t)
     return t
 
