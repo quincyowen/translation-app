@@ -74,4 +74,10 @@ assert f("el 1.º de mayo") == "el primero de mayo", f("el 1.º de mayo")
 assert f("el 1er día") == "el primer día", f("el 1er día")
 assert f("el 3.º lugar") == "el tercer lugar", f("el 3.º lugar")
 
+# "de" after millón/millones before dólares
+assert f("$5.000.000") == "cinco millones de dólares", f("$5.000.000")
+assert f("$1,000,000") == "un millón de dólares", f("$1,000,000")
+assert f("$2.500.000") == "dos millones quinientos mil dólares", f("$2.500.000")
+assert f("$5") == "cinco dólares", f("$5")
+
 print("numbers_es ok:", len(CARDINALS), "cardinals,", len(CASES), "phrases")
