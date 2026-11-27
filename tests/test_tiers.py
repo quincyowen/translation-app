@@ -83,3 +83,10 @@ assert clean_output('«Hola, hermanos.»') == "Hola, hermanos."
 assert clean_output('"Hola, hermanos."') == "Hola, hermanos."
 assert clean_output('“Dios es fiel.”') == "Dios es fiel."
 print("clean_output quotes ok")
+
+# a label alone on the first line, with or without a blank line after it
+assert clean_output("Spanish translation:\n\nHola, hermanos.") == "Hola, hermanos."
+assert clean_output("Traducción:\nHola") == "Hola"
+assert clean_output("Here is the translation:\n\nDios es fiel.\n\nNote: formal") == "Dios es fiel."
+assert clean_output("Jesús dijo:\n«Vengan»") == "Jesús dijo: «Vengan»"
+print("clean_output label line ok")
