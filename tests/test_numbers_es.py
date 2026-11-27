@@ -74,6 +74,14 @@ assert f("el 1.º de mayo") == "el primero de mayo", f("el 1.º de mayo")
 assert f("el 1er día") == "el primer día", f("el 1er día")
 assert f("el 3.º lugar") == "el tercer lugar", f("el 3.º lugar")
 
+# "24/7" and capitals glued to a number
+assert f("24/7") == "veinticuatro siete", f("24/7")
+assert f("abierto 24/7.") == "abierto veinticuatro siete.", f("abierto 24/7.")
+assert f("el CO2 del aire") == "el CO dos del aire", f("el CO2 del aire")
+assert f("un MP3") == "un MP tres", f("un MP3")
+assert f("COVID-19") == "COVID-diecinueve", f("COVID-19")
+assert f("1 Juan 1:9") == "Primera de Juan uno, nueve", f("1 Juan 1:9")
+
 # "de" after millón/millones before dólares
 assert f("$5.000.000") == "cinco millones de dólares", f("$5.000.000")
 assert f("$1,000,000") == "un millón de dólares", f("$1,000,000")
