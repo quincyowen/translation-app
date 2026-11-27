@@ -27,6 +27,7 @@ EN = [
     r"dipshit\w*", r"apeshit", r"chickenshit\w*", r"jackass\w*", r"douche\w*", r"asshat\w*",
     r"wtf", r"stfu", r"sh!t\w*", r"b!tch\w*",  # chat abbreviations and "!" spellings
     r"fck\w*", r"f-ck\w*", r"sh1t\w*", r"b1tch\w*", r"a\$\$\w*", r"\$h[i1]t\w*",  # digit and symbol spellings
+    r"tits", r"titties", r"boobs", r"blowjob\w*", r"handjob\w*", r"dildo\w*", r"horny",  # sexual slang
     r"f\*+ck\w*", r"sh\*+t\w*", r"b\*+tch\w*", r"a\*+hole\w*",  # self-censored spellings ("f*ck", "sh*t")
 ]
 ES = [
@@ -38,6 +39,8 @@ ES = [
     r"zorra\w*", r"ramera(?:s)?", r"porno\w*", r"maldit[oa] sea", r"comemierd\w*", r"puneta\w*", r"mamaguev\w*",
     r"culo(?:s)?", r"cagad[oa]s?", r"cagar", r"me cago", r"pelotud\w*", r"bolud\w*", r"joto(?:s)?", r"cojud\w*",
     r"hdp", r"ptm", r"ctm",  # chat abbreviations
+    r"tetas", r"mamadas?", r"foll(?:ar|ando|ado|amos|an|e|en)", r"cachond[oa]s?", r"chupapolla\w*",
+    r"pingas?",  # sexual slang
     r"m\*+erd\w*", r"m\*+rd\w*", r"p\*+t[oa]s?", r"p\*+nche\w*", r"pend\*+j\w*",  # self-censored ("m*erda", "p*ta")
 ]
 # NOTE: "ramera" is used by the RV1960 (Rahab, Rev 17); it is listed because the translator could pick it

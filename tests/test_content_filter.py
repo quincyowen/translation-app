@@ -104,4 +104,11 @@ for clean in ["shift", "bitcoin", "pass", "assist", "$5", "a$"]:
 # Bible and everyday words that end in "-culo" or contain a short abbreviation stay clean (whole-word matching)
 for clean in ["versículo", "oráculo", "círculo", "artículo", "minúsculo", "Hechos", "ptmo", "actm", "swtf"]:
     assert not f.has(clean), clean
+# sexual slang; ordinary and Bible words with the same letters stay clean
+f = ContentFilter()
+for bad in ["tits", "boobs", "a blowjob", "dildos", "horny", "tetas", "una mamada", "follar", "follando", "cachonda",
+            "chupapollas", "pinga"]:
+    assert f.has(bad), bad
+for clean in ["Tito", "título", "titular", "follaje", "tetrarca", "hornos", "mamá", "Boaz", "ping"]:
+    assert not f.has(clean), clean
 print("content filter ok")
