@@ -96,7 +96,7 @@ class Hub:
         if c.set_mode(data.get("mode")):
             log.info("Mode set to %s", c.mode)
         if "gate_db" in data:
-            c.gate_db = max(-80.0, min(0.0, float(data["gate_db"])))
+            c.set_gate_db(data["gate_db"])
         if data.get("mark") and c.session:
             c.session.mark(str(data["mark"])[:80])
             log.info("Mark: %s", data["mark"])
