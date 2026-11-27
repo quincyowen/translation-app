@@ -52,4 +52,16 @@ assert speakable("vv. 16-18").startswith("versículos dieciséis")
 assert speakable("pág. 12") == "página doce"
 assert speakable("Ver v. 5.") == "Ver versículo cinco."
 assert speakable("el v. de") == "el v. de"
+
+# titles and common abbreviations are spoken in full; a sentence-ending "etc." keeps its full stop
+assert speakable("El Sr. Pérez y la Sra. López") == "El señor Pérez y la señora López"
+assert speakable("La Dra. Ruiz y el Dr. Gómez") == "La doctora Ruiz y el doctor Gómez"
+assert speakable("Hno. Juan y Hna. Marta") == "hermano Juan y hermana Marta"
+assert speakable("Sto. Tomás y Sta. María") == "Santo Tomás y Santa María"
+assert speakable("Srta. Ana") == "señorita Ana"
+assert speakable("Amor, paz, etc. Luego oramos.") == "Amor, paz, etcétera. Luego oramos."
+assert speakable("Amor, paz, etc., y gozo") == "Amor, paz, etcétera, y gozo"
+assert speakable("Vivo en EE. UU.") == "Vivo en Estados Unidos."
+assert speakable("frutos, p. ej. Amor") == "frutos, por ejemplo Amor"
+
 print("text cleanup ok")
