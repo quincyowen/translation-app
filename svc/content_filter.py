@@ -24,6 +24,7 @@ EN = [
     r"piss(?:ed|ing)?(?: off)?", r"twat\w*", r"wank\w*", r"bollocks", r"prick\w*",
     r"slut\w*", r"whore\w*", r"skank\w*", r"jackoff", r"jerkoff",
     r"nigg\w*", r"fag(?:s|got\w*)?", r"retard(?:s|ed)?", r"porn\w*",
+    r"f\*+ck\w*", r"sh\*+t\w*", r"b\*+tch\w*", r"a\*+hole\w*",  # self-censored spellings ("f*ck", "sh*t")
 ]
 ES = [
     r"mierd\w*", r"put[oa]s?", r"putaz[oa]s?", r"hijo de puta", r"hijos de puta", r"hijueputa\w*",
