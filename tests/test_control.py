@@ -19,6 +19,18 @@ def test_modes():
     c.mode = "off"; assert c.update_level(LOUD, now=1) is False
 
 
+def test_set_mode_accepts_only_known_modes():
+    c = Control()
+    assert c.mode == "auto"
+    assert c.set_mode("on") is True and c.mode == "on"
+    assert c.set_mode("off") is True and c.mode == "off"
+    for bad in ["loud", "AUTO", "", None, 3]:
+        assert c.set_mode(bad) is False, bad
+        assert c.mode == "off"
+    assert c.set_mode("auto") is True and c.mode == "auto"
+    assert c.state()["mode"] == "auto"
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

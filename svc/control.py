@@ -48,3 +48,10 @@ class Control:
             "active": self.active,
             "pin_required": bool(self.pin),
         }
+
+    def set_mode(self, mode) -> bool:
+        """Switch to 'auto', 'on' or 'off'. Anything else is ignored and returns False."""
+        if mode not in MODES:
+            return False
+        self.mode = mode
+        return True

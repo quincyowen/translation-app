@@ -87,15 +87,13 @@ class Hub:
         return web.json_response(s)
 
     async def _set(self, request):
-        from .control import MODES
         c = self.control
         if c is None:
             return web.json_response({"error": "no control"}, status=404)
         if c.pin and request.headers.get("X-Pin") != c.pin:
             return web.json_response({"error": "pin"}, status=403)
         data = await request.json()
-        if data.get("mode") in MODES:
-            c.mode = data["mode"]
+        if c.set_mode(data.get("mode")):
             log.info("Mode set to %s", c.mode)
         if "gate_db" in data:
             c.gate_db = max(-80.0, min(0.0, float(data["gate_db"])))
