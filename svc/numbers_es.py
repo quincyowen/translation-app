@@ -110,6 +110,13 @@ def numbers_to_words(text: str) -> str:
     t = re.sub(r"\b(\d{1,2}):([0-5]\d)\s*([ap]\.?\s?m\.?)(?=\s|$|[,;!?)])", tm, t, flags=re.I)
     t = re.sub(r"(?<=\b[Ll]as )(\d{1,2}):([0-5]\d)()\b", tm, t)
     t = re.sub(r"(?<=\b[Ll]a )(\d{1,2}):([0-5]\d)()\b", tm, t)
+    # An hour with a.m./p.m. but no minutes ("3 p. m.", "7 a.m."): "tres de la tarde", "siete de la mañana".
+    def tmh(m):
+        h = int(m[1])
+        s = _hour(h) + (" de la mañana" if m[2].lower() == "a" else " de la noche" if 7 <= h < 12 else " de la tarde")
+        ends = m[0].endswith(".") and re.match(r"\s*(?:$|[A-ZÁÉÍÓÚÑ¿¡])", m.string[m.end():])
+        return s + ("." if ends else "")  # keep the full stop when the sentence ends right after
+    t = re.sub(r"\b(\d{1,2})\s?([ap])\.?\s?m\.?(?=\s|$|[,;!?)])", tmh, t, flags=re.I)
     # Bible references chapter:verse(-verse | ,verse): "3:16" -> "tres, dieciséis"; "3:16-18" -> "... al dieciocho".
     def ref(m):
         s = int_to_words(int(m[1])) + ", " + int_to_words(int(m[2]))
