@@ -53,7 +53,7 @@ def test_spans_point_back_into_text():
 
 def test_closing_quote_stays_with_sentence():
     s = Segmenter()
-    assert grow(s, 'He said \"Amen.\" Then we sang.') == ['He said \"Amen.\"']
+    assert grow(s, 'He said "Amen." Then we sang.') == ['He said "Amen."']
 
 
 def test_ellipsis_ends_a_sentence():
