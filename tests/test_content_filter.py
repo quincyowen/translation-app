@@ -111,4 +111,10 @@ for bad in ["tits", "boobs", "a blowjob", "dildos", "horny", "tetas", "una mamad
     assert f.has(bad), bad
 for clean in ["Tito", "título", "titular", "follaje", "tetrarca", "hornos", "mamá", "Boaz", "ping"]:
     assert not f.has(clean), clean
+# brackets or quotes left empty by a removed word are dropped from the voice text
+f = ContentFilter()
+assert f.omit("el burro (jackass) corrió.") == "el burro corrió."
+assert f.omit("Dijo «mierda» y se fue.") == "Dijo y se fue."
+assert f.omit("Él [carajo] dijo.") == "Él dijo."
+assert f.omit("Leamos (Juan 3:16).") == "Leamos (Juan 3:16)."
 print("content filter ok")
