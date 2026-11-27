@@ -153,6 +153,15 @@ def numbers_to_words(text: str) -> str:
     t = re.sub(rf"(?:US)?\$\s?({_NUM})(?:[.,](\d{{1,2}})(?!\d))?", usd, t)
     # A minus sign right before a number that is not part of a range ("-5 grados", not "3-4"): "menos".
     t = re.sub(r"(?<![\w.,:])[-−](?=\d)", "menos ", t)
+    # Roman numerals after "siglo" / "capítulo" ("siglo XXI", "capítulo IV"): spoken as numbers.
+    def roman(m):
+        vals, n, prev = {"I": 1, "V": 5, "X": 10, "L": 50}, 0, 0
+        for ch in reversed(m[2]):
+            v = vals[ch]
+            n, prev = (n - v, prev) if v < prev else (n + v, v)
+        first = n == 1 and m[1].lower().startswith("siglo")
+        return m[1] + " " + ("primero" if first else int_to_words(n))
+    t = re.sub(r"\b([Ss]iglos?|[Cc]apítulos?)\s+([IVXL]+)\b", roman, t)
     # Remaining numbers: decimals, then integers (with thousands separators).
     t = re.sub(rf"(?<![\d,.])({_NUM}(?:[.,]\d+)?)(?![\d])", lambda m: _num(m[1]), t)
     return t
