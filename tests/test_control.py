@@ -31,6 +31,17 @@ def test_set_mode_accepts_only_known_modes():
     assert c.state()["mode"] == "auto"
 
 
+def test_set_gate_db_clamps_and_ignores_bad_values():
+    c = Control()
+    assert c.set_gate_db(-30) is True and c.gate_db == -30.0
+    assert c.set_gate_db("-12.5") is True and c.gate_db == -12.5
+    assert c.set_gate_db(-100) is True and c.gate_db == -80.0
+    assert c.set_gate_db(5) is True and c.gate_db == 0.0
+    for bad in ["abc", None, True, float("nan"), float("inf"), [1]]:
+        assert c.set_gate_db(bad) is False, bad
+        assert c.gate_db == 0.0
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

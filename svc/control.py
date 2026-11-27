@@ -55,3 +55,17 @@ class Control:
             return False
         self.mode = mode
         return True
+
+    def set_gate_db(self, value) -> bool:
+        """Set the gate threshold from the operator page, kept between -80 and 0 dB. A value that is not a
+        finite number (text, None, True/False, NaN, infinity) is ignored and returns False."""
+        if isinstance(value, bool):
+            return False
+        try:
+            v = float(value)
+        except (TypeError, ValueError):
+            return False
+        if not math.isfinite(v):
+            return False
+        self.gate_db = max(-80.0, min(0.0, v))
+        return True
