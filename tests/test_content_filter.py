@@ -94,4 +94,12 @@ for bad in ["wtf", "WTF is this", "stfu", "sh!t", "b!tches", "hdp", "ptm", "ctm"
 assert f.mask("sh!t") == "s*!*" and f.omit("es un sh!t total") == "es un total"
 for clean in ["stuff", "ship", "Hechos", "what the", "hd"]:
     assert not f.has(clean), clean
+
+# digit and symbol spellings
+f = ContentFilter()
+for bad in ["fck", "fcking", "f-ck", "sh1t", "b1tches", "a$$", "a$$hole", "$hit"]:
+    assert f.has(bad), bad
+assert f.omit("es una f-cking mentira") == "es una mentira"
+for clean in ["shift", "bitcoin", "pass", "assist", "$5", "a$"]:
+    assert not f.has(clean), clean
 print("content filter ok")
