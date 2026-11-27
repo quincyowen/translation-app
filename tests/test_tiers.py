@@ -41,3 +41,16 @@ assert clean_output("* Amén") == "Amén"
 assert clean_output("—Hola —dijo él.") == "—Hola —dijo él."
 assert clean_output("-5 grados") == "-5 grados"
 print("clean_output bullets ok")
+
+# chatter in front of the answer and a trailing note are removed; normal text stays
+assert clean_output("Here is the translation: Hola") == "Hola"
+assert clean_output("Aquí está la traducción: Hola") == "Hola"
+assert clean_output("Aquí tienes la traducción: Hola") == "Hola"
+assert clean_output("Sure! Here's the Spanish translation: Hola") == "Hola"
+assert clean_output("La traducción es: Hola") == "Hola"
+assert clean_output("Hola, hermanos. (Nota: literal)") == "Hola, hermanos."
+assert clean_output("Hola (Note: x)") == "Hola"
+assert clean_output("La traducción de la Biblia es buena.") == "La traducción de la Biblia es buena."
+assert clean_output("Aquí está: la casa") == "Aquí está: la casa"
+assert clean_output("Hola (Juan 3:16)") == "Hola (Juan 3:16)"
+print("clean_output chatter ok")
