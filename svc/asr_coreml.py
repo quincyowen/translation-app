@@ -70,6 +70,9 @@ class CoreMLHelper:
                                      stderr=subprocess.PIPE, bufsize=0)
         self._stderr: list[str] = []
         self._busy_warned = 0.0
+        # A hung helper must not block the recognizer forever: no answer within this many seconds ->
+        # HelperError, and CoreMLStream restarts it. Normal updates take ~0.2 s, Neural Engine stalls up to ~3 s.
+        self.answer_timeout = 15.0
         threading.Thread(target=self._drain, daemon=True, name="stasr-log").start()
         self.lock = threading.Lock()
         self._args = (helper, models, precision, units, ready_timeout)
@@ -95,7 +98,7 @@ class CoreMLHelper:
         t.start(); t.join(timeout)
         if t.is_alive():
             self.proc.kill()
-            raise HelperError(f"helper not ready after {timeout:.0f} s")
+            raise HelperError(f"helper did not answer within {timeout:.0f} s")
         return out[0]
 
     def transcribe(self, audio: np.ndarray) -> tuple[list[Token], float]:
@@ -108,7 +111,7 @@ class CoreMLHelper:
                 raise HelperError("helper exited: " + " | ".join(self._stderr[-3:]))
             self.proc.stdin.write(struct.pack("<I", len(audio)) + audio.tobytes())
             self.proc.stdin.flush()
-            line = self._readline()
+            line = self._readline(self.answer_timeout)
         if not line:
             raise HelperError("helper exited: " + " | ".join(self._stderr[-3:]))
         msg = json.loads(line)

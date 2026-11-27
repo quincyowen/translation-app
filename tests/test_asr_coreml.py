@@ -169,3 +169,26 @@ assert StreamingASR(lambda *a: None, backend="coreml").chunk_n == int(0.6 * 1600
 assert StreamingASR(lambda *a: None).chunk_n == int(1.2 * 16000)
 assert StreamingASR(lambda *a: None, chunk_s=0.4, backend="coreml").chunk_n == int(0.4 * 16000)
 print("chunk defaults ok")
+
+
+def test_hung_helper_times_out():
+    """A helper that stops answering raises HelperError (so the stream restarts it) instead of hanging."""
+    import os, stat, tempfile, time as _t
+    from svc.asr_coreml import CoreMLHelper, HelperError
+    with tempfile.TemporaryDirectory() as d:
+        fake = os.path.join(d, "stasr")
+        open(fake, "w").write("#!/bin/sh\necho '{\"ready\": true}'\nsleep 30\n")
+        os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+        h = CoreMLHelper(helper=fake, ready_timeout=5)
+        h.answer_timeout = 1.0
+        t0 = _t.monotonic()
+        try:
+            h.transcribe(np.zeros(16000, np.float32))
+            raise AssertionError("no timeout")
+        except HelperError as e:
+            assert _t.monotonic() - t0 < 3, e
+        h.close()
+    print("ok hung helper times out")
+
+
+test_hung_helper_times_out()
