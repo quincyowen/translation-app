@@ -13,7 +13,6 @@ import re
 # Requiring the whitespace means the last sentence is held back until more
 # text arrives or the speaker pauses.
 SENT_END = re.compile(r'[.!?…]+["”’)\]]*\s+')
-
 # A single full stop after a title or an initial ("Mr. Smith", "C. S. Lewis", "4 B.C. and") or before a lower-case
 # word ("3 p.m. we pray") does not end the sentence.
 _ABBR = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Rev|Prof|Gen|Mt|vs)|\b[A-Za-z])\.$")
