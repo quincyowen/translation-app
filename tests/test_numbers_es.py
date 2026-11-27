@@ -66,4 +66,12 @@ assert f("Subió 2°.") == "Subió dos grados.", f("Subió 2°.")
 assert f("el 2° piso") == "el segundo piso", f("el 2° piso")
 assert f("del 1.° día") == "del primer día", f("del 1.° día")
 
+# feminine ordinals after a feminine article; "primero"/"tercero" (not primer/tercer) before "de"
+assert f("la 3° vez") == "la tercera vez", f("la 3° vez")
+assert f("la 1.º vez") == "la primera vez", f("la 1.º vez")
+assert f("el 1° de enero") == "el primero de enero", f("el 1° de enero")
+assert f("el 1.º de mayo") == "el primero de mayo", f("el 1.º de mayo")
+assert f("el 1er día") == "el primer día", f("el 1er día")
+assert f("el 3.º lugar") == "el tercer lugar", f("el 3.º lugar")
+
 print("numbers_es ok:", len(CARDINALS), "cardinals,", len(CASES), "phrases")
