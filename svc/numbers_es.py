@@ -117,11 +117,13 @@ def numbers_to_words(text: str) -> str:
             s += (" al " if m[3] in "-–" else " y ") + int_to_words(int(m[4]))
         return s
     t = re.sub(r"\b(\d{1,3}):(\d{1,3})(?:\s*([-–,])\s*(\d{1,3})(?![\d:]))?\b", ref, t)
+    # Degrees with a scale: "30 °C" / "-5°C" -> "30 grados" (digits spelled out below); "98.6 °F" -> "... Fahrenheit".
+    t = re.sub(r"(\d+(?:[.,]\d+)?)\s?°\s?([CF])\b", lambda m: m[1] + (" grados" if m[2] == "C" else " grados Fahrenheit"), t)
     # Ordinals: 1.º 1º 1.ª 1ª 1er 1ra 2do 2da 3ro 3er 4to 5ta ...
     def ordn(m):
         n, suf = int(m[1]), m[2].lower().lstrip(".")
         if n not in _ORD:
-            return int_to_words(n)
+            return int_to_words(n) + (" grados" if "°" in suf else "")  # "25°" is a temperature or angle
         forms = _ORD[n]
         if suf in ("ª", "a", "ra", "da", "ta", "va", "na", "ma"):
             return forms[1]

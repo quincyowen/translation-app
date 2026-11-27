@@ -50,4 +50,13 @@ assert f("temperatura de -2,5") == "temperatura de menos dos coma cinco", f("tem
 assert f("3-4 veces") == "tres-cuatro veces", f("3-4 veces")
 assert f("Romanos 8:28-30.") == "Romanos ocho, veintiocho al treinta."
 
+# degrees are spoken; small ordinals written with ° still work
+assert f("Hace 25° afuera") == "Hace veinticinco grados afuera", f("Hace 25° afuera")
+assert f("a 30 °C") == "a treinta grados", f("a 30 °C")
+assert f("-5°C") == "menos cinco grados", f("-5°C")
+assert f("98.6 °F") == "noventa y ocho punto seis grados Fahrenheit", f("98.6 °F")
+assert f("Calor de 40°C.") == "Calor de cuarenta grados.", f("Calor de 40°C.")
+assert f("el 1.° lugar") == "el primer lugar", f("el 1.° lugar")
+assert f("el 2° piso") == "el segundo piso", f("el 2° piso")
+
 print("numbers_es ok:", len(CARDINALS), "cardinals,", len(CASES), "phrases")
