@@ -63,3 +63,14 @@ assert clean_output("Amén [n. del t.: x]") == "Amén"
 assert clean_output("Hola (Juan 3:16)") == "Hola (Juan 3:16)"
 assert clean_output("Leamos [Salmo 23]") == "Leamos [Salmo 23]"
 print("clean_output notes ok")
+
+# a translation wrapped over two lines is kept whole; notes and explanations after it are still dropped
+assert clean_output("Hermanos, hoy hablamos\nde la gracia de Dios.") == "Hermanos, hoy hablamos de la gracia de Dios."
+assert clean_output("Hola, hermanos.\n\nThis uses the formal form.") == "Hola, hermanos."
+assert clean_output("Hola.\nNota: formal") == "Hola."
+assert clean_output("Hola.\n(Literal: hi)") == "Hola."
+assert clean_output("Hola.\nAlternativa: Buenas.") == "Hola."
+assert clean_output("Hola.\nThis is formal.") == "Hola."
+assert clean_output("Hola.\n- Buenas.") == "Hola."
+assert clean_output("Traducción: Dios es\nfiel.") == "Dios es fiel."
+print("clean_output wrapped lines ok")
