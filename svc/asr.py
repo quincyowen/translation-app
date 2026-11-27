@@ -238,6 +238,12 @@ class StreamingASR:
             for t in (t for w in words for t in w):
                 text += t.text
                 owner += [t] * len(t.text)
+            if not final and owner and getattr(clock, "settled_end", False) and ends_sentence(text):
+                # coreml: two updates agreed on this full stop and the recognizer starts a new sentence
+                # after it (or hears nothing yet), so the sentence is finished. Without this it waited for
+                # the next confirmed word or a 1.2 s pause (an aside like "That's right." came ~6 s late).
+                text += " "
+                owner.append(owner[-1])
             spans, _ = split_spans(text, final)
             for i, (piece, a, b) in enumerate(spans):
                 first, last = owner[a], owner[b - 1]

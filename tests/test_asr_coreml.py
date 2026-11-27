@@ -132,6 +132,51 @@ def test_one_off_misreading_is_not_sent():
     print("ok local agreement:", len(got), "sentence")
 
 
+def _sent_at(script, total_s, mutate=None):
+    """Like run() without a gate, with the audio time at which each sentence was handed out. The audio
+    stays at speech level the whole time (room noise), so no pause ever releases a sentence."""
+    helper = FakeHelper(script, mutate)
+    orig = asr_coreml.CoreMLHelper
+    asr_coreml.CoreMLHelper = lambda *a, **k: helper
+    try:
+        got = []
+        asr = StreamingASR(lambda en, ts, te: got.append((en, asr.audio_t)), backend="coreml")
+        audio = make_audio(total_s)
+        q, stop = queue.Queue(), threading.Event()
+        for i in range(0, len(audio), 1600):
+            q.put(audio[i:i + 1600])
+        th = threading.Thread(target=asr.run, args=(q, stop)); th.start()
+        while not q.empty() and th.is_alive(): time.sleep(0.05)
+        time.sleep(1.5); stop.set(); th.join()
+    finally:
+        asr_coreml.CoreMLHelper = orig
+    return got
+
+
+def test_settled_sentence_is_sent_without_waiting_for_more_words():
+    """A short aside ("That's right.") followed by room noise and no words: sent once the full stop is
+    confirmed and nothing follows for a moment, not when the speaker starts again 6 s later."""
+    script = [(1.0, "That's"), (1.4, "right"), (1.45, "."), (8.0, "You"), (8.4, "see"), (8.45, ".")]
+    got = _sent_at(script, 11)
+    assert [en for en, _ in got] == ["That's right.", "You see."], got
+    assert got[0][1] < 3.6, got  # spoken by 1.35 s; it used to wait for "You" (~8 s)
+    print("ok settled sentence sent at", got[0][1])
+
+
+def test_breath_period_at_end_of_audio_does_not_cut_the_sentence():
+    """The recognizer ends the sentence at the newest word while nothing follows yet ("...the age." ->
+    "...the age, because ..."); that full stop must not be trusted before a real pause."""
+    script = [(1.0, "Surely"), (1.4, "always"), (1.8, "age"), (3.0, "because"), (3.4, "he"), (3.8, "came"),
+              (3.85, ".")]
+    def mutate(call, toks):
+        if toks and toks[-1].text.strip() == "age":  # nothing heard after "age" yet
+            toks = toks[:-1] + [asr_coreml.Token(" age.", toks[-1].start, toks[-1].duration)]
+        return toks
+    got = _sent_at(script, 7, mutate=mutate)
+    assert [en for en, _ in got] == ["Surely always age because he came."], got
+    print("ok breath period not cut:", got)
+
+
 def test_missing_helper_falls_back_to_mlx():
     asr = StreamingASR(lambda *a: None, backend="coreml", coreml_helper="/nonexistent/stasr")
     asr._open_backend()
@@ -158,6 +203,8 @@ if __name__ == "__main__":
     test_long_unfinished_sentence_keeps_its_start()
     test_gate_hold_join_and_pre_roll()
     test_one_off_misreading_is_not_sent()
+    test_settled_sentence_is_sent_without_waiting_for_more_words()
+    test_breath_period_at_end_of_audio_does_not_cut_the_sentence()
     test_missing_helper_falls_back_to_mlx()
     test_real_helper()
 
