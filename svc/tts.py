@@ -83,6 +83,16 @@ _SPOKEN_END = [(r"\bEE\.\s?UU\.", "Estados Unidos"), (r"\betc\.", "etcétera")]
 _ENDS = re.compile(r"\s*(?:$|[A-ZÁÉÍÓÚÑ¿¡])")  # end of the text, or the next sentence starts
 
 
+_UNITS = {"km": ("un kilómetro", "kilómetros"), "kg": ("un kilo", "kilos"), "cm": ("un centímetro", "centímetros"),
+          "min": ("un minuto", "minutos"), "hr": ("una hora", "horas"), "hrs": ("una hora", "horas")}
+
+
+def _unit(m):
+    """'5 km' -> '5 kilómetros', '1 hr' -> 'una hora' (the digits are spelled out afterwards)."""
+    one, many = _UNITS[m[2]]
+    return one if m[1] == "1" else m[1] + " " + many
+
+
 def speakable(text: str) -> str:
     """Small clean-ups so voices read sermon text well."""
     from .numbers_es import numbers_to_words
@@ -95,6 +105,8 @@ def speakable(text: str) -> str:
     t = re.sub(r"\bv\.\s*(?=\d)", "versículo ", t)
     t = re.sub(r"\bcap\.\s*(?=\d)", "capítulo ", t)
     t = re.sub(r"\bpág\.\s*(?=\d)", "página ", t)
+    t = re.sub(r"\bN(?:\.?º|o\.)\s?(?=\d)", "número ", t)  # "N.º 5" / "No. 5"
+    t = re.sub(r"\b(\d+(?:[.,]\d+)?)\s?(km|kg|cm|min|hrs?)\b", _unit, t)  # "5 km" -> "5 kilómetros"
     t = numbers_to_words(t)  # "2025" -> "dos mil veinticinco": voice only, captions keep the digits
     t = re.sub(r"\s*&(?:amp;)?\s*", " y ", t)  # "Pedro & Juan" / "&amp;" -> "Pedro y Juan"
     t = re.sub(r"</?[A-Za-z][A-Za-z0-9]*\s*/?>", " ", t)  # HTML-style tags like <i> </i> <br/>: drop the whole tag

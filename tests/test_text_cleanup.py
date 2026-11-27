@@ -53,6 +53,17 @@ assert speakable("pág. 12") == "página doce"
 assert speakable("Ver v. 5.") == "Ver versículo cinco."
 assert speakable("el v. de") == "el v. de"
 
+# units after a number and "N.º" are spoken in full
+assert speakable("Caminó 5 km.") == "Caminó cinco kilómetros."
+assert speakable("1 km") == "un kilómetro"
+assert speakable("1 hr") == "una hora"
+assert speakable("3 hrs y 20 min") == "tres horas y veinte minutos"
+assert speakable("10 kg") == "diez kilos"
+assert speakable("N.º 5") == "número cinco"
+assert speakable("No. 5") == "número cinco"
+assert speakable("Kilómetros") == "Kilómetros"
+assert speakable("No sé") == "No sé"
+
 # titles and common abbreviations are spoken in full; a sentence-ending "etc." keeps its full stop
 assert speakable("El Sr. Pérez y la Sra. López") == "El señor Pérez y la señora López"
 assert speakable("La Dra. Ruiz y el Dr. Gómez") == "La doctora Ruiz y el doctor Gómez"
