@@ -59,4 +59,11 @@ assert f("Calor de 40°C.") == "Calor de cuarenta grados.", f("Calor de 40°C.")
 assert f("el 1.° lugar") == "el primer lugar", f("el 1.° lugar")
 assert f("el 2° piso") == "el segundo piso", f("el 2° piso")
 
+# a degree sign after a small number is a temperature unless an article comes right before it
+assert f("Hace 5° afuera") == "Hace cinco grados afuera", f("Hace 5° afuera")
+assert f("a 3° bajo cero") == "a tres grados bajo cero", f("a 3° bajo cero")
+assert f("Subió 2°.") == "Subió dos grados.", f("Subió 2°.")
+assert f("el 2° piso") == "el segundo piso", f("el 2° piso")
+assert f("del 1.° día") == "del primer día", f("del 1.° día")
+
 print("numbers_es ok:", len(CARDINALS), "cardinals,", len(CASES), "phrases")
