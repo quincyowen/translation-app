@@ -26,6 +26,7 @@ EN = [
     r"nigg\w*", r"fag(?:s|got\w*)?", r"retard(?:s|ed)?", r"porn\w*",
     r"dipshit\w*", r"apeshit", r"chickenshit\w*", r"jackass\w*", r"douche\w*", r"asshat\w*",
     r"wtf", r"stfu", r"sh!t\w*", r"b!tch\w*",  # chat abbreviations and "!" spellings
+    r"fck\w*", r"f-ck\w*", r"sh1t\w*", r"b1tch\w*", r"a\$\$\w*", r"\$h[i1]t\w*",  # digit and symbol spellings
     r"f\*+ck\w*", r"sh\*+t\w*", r"b\*+tch\w*", r"a\*+hole\w*",  # self-censored spellings ("f*ck", "sh*t")
 ]
 ES = [
