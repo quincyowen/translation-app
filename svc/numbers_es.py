@@ -129,7 +129,8 @@ def numbers_to_words(text: str) -> str:
     # Ordinals: 1.º 1º 1.ª 1ª 1er 1ra 2do 2da 3ro 3er 4to 5ta ...
     def ordn(m):
         n, suf = int(m[1]), m[2].lower().lstrip(".")
-        if "°" in suf and not re.search(r"\b(?:el|la|los|las|del|al|su|sus|mi|mis|nuestro|nuestra)\s+$", m.string[:m.start()], re.I):
+        before = m.string[:m.start()]
+        if "°" in suf and not re.search(r"\b(?:el|la|los|las|del|al|su|sus|mi|mis|nuestro|nuestra)\s+$", before, re.I):
             return int_to_words(n) + " grados"  # "Hace 5° afuera": a degree sign with no article before it
         if n not in _ORD:
             return int_to_words(n) + (" grados" if "°" in suf else "")  # "25°" is a temperature or angle

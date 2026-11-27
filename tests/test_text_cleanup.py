@@ -63,5 +63,4 @@ assert speakable("Amor, paz, etc. Luego oramos.") == "Amor, paz, etcétera. Lueg
 assert speakable("Amor, paz, etc., y gozo") == "Amor, paz, etcétera, y gozo"
 assert speakable("Vivo en EE. UU.") == "Vivo en Estados Unidos."
 assert speakable("frutos, p. ej. Amor") == "frutos, por ejemplo Amor"
-
 print("text cleanup ok")

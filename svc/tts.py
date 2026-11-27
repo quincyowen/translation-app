@@ -74,18 +74,23 @@ def join_with_gaps(parts: list[np.ndarray], rate: int, gap: float) -> np.ndarray
     return np.concatenate(out) if out else np.zeros(0, np.float32)
 
 
+# Abbreviations the voice would spell out letter by letter -> the words a reader says. Titles come before a name;
+# the ones in _SPOKEN_END can end a sentence, so their full stop is kept when the sentence ends there.
+_SPOKEN_TITLES = [(r"\bSra\.", "señora"), (r"\bSrta\.", "señorita"), (r"\bSr\.", "señor"), (r"\bDra\.", "doctora"),
+                  (r"\bDr\.", "doctor"), (r"\bHna\.", "hermana"), (r"\bHno\.", "hermano"), (r"\bSta\.", "Santa"),
+                  (r"\bSto\.", "Santo"), (r"\bp\.\s?ej\.", "por ejemplo")]
+_SPOKEN_END = [(r"\bEE\.\s?UU\.", "Estados Unidos"), (r"\betc\.", "etcétera")]
+_ENDS = re.compile(r"\s*(?:$|[A-ZÁÉÍÓÚÑ¿¡])")  # end of the text, or the next sentence starts
+
+
 def speakable(text: str) -> str:
     """Small clean-ups so voices read sermon text well."""
     from .numbers_es import numbers_to_words
-    # Abbreviations the voice would spell out letter by letter -> the words a reader says. Titles come before a name;
-    # the ones in _SPOKEN_END can end a sentence, so their full stop is kept when the sentence ends there.
-    _SPOKEN_TITLES = [(r"\bSra\.", "señora"), (r"\bSrta\.", "señorita"), (r"\bSr\.", "señor"), (r"\bDra\.", "doctora"),
-                      (r"\bDr\.", "doctor"), (r"\bHna\.", "hermana"), (r"\bHno\.", "hermano"), (r"\bSta\.", "Santa"),
-                      (r"\bSto\.", "Santo"), (r"\bp\.\s?ej\.", "por ejemplo")]
-    _SPOKEN_END = [(r"\bEE\.\s?UU\.", "Estados Unidos"), (r"\betc\.", "etcétera")]
-    _ENDS = re.compile(r"\s*(?:$|[A-ZÁÉÍÓÚÑ¿¡])")  # end of the text, or the next sentence starts
-
     t = text.replace("a.C.", "antes de Cristo").replace("d.C.", "después de Cristo")
+    for rx, word in _SPOKEN_TITLES:
+        t = re.sub(rx, word, t)
+    for rx, word in _SPOKEN_END:  # keep the full stop when the sentence ends right after ("... etc. Luego")
+        t = re.sub(rx, lambda m, w=word: w + ("." if _ENDS.match(m.string, m.end()) else ""), t)
     t = re.sub(r"\bvv\.\s*(?=\d)", "versículos ", t)  # Bible/book abbreviations before a number
     t = re.sub(r"\bv\.\s*(?=\d)", "versículo ", t)
     t = re.sub(r"\bcap\.\s*(?=\d)", "capítulo ", t)
@@ -94,11 +99,6 @@ def speakable(text: str) -> str:
     t = re.sub(r"\s*&(?:amp;)?\s*", " y ", t)  # "Pedro & Juan" / "&amp;" -> "Pedro y Juan"
     t = re.sub(r"</?[A-Za-z][A-Za-z0-9]*\s*/?>", " ", t)  # HTML-style tags like <i> </i> <br/>: drop the whole tag
     t = re.sub(r"[*_#\[\]{}<>]", "", t)
-    
-    for rx, word in _SPOKEN_TITLES:
-        t = re.sub(rx, word, t)
-    for rx, word in _SPOKEN_END:  # keep the full stop when the sentence ends right after ("... etc. Luego")
-        t = re.sub(rx, lambda m, w=word: w + ("." if _ENDS.match(m.string, m.end()) else ""), t)
     return " ".join(t.split())
 
 
