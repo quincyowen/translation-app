@@ -137,6 +137,9 @@ CONCISE = ("\n\n(The Spanish voice is running behind: give a shorter, condensed 
            "meaning; drop filler words and repetitions.)")
 
 
+CONTEXT_CHARS = 400  # earlier-sentence context for the LLM, at most this many characters (its end is kept)
+
+
 def sentence_ends(s: str) -> int:
     """How many sentences end in `s` (a run like "?!" counts once); at least 1, so a fragment counts as one."""
     import re
@@ -198,6 +201,8 @@ class LLMTranslator:
     def __call__(self, en: str, history: list[str]) -> str:
         from mlx_lm.generate import generate_step
         ctx = "\n".join(history[-2:]) if history else "(start of the sermon)"
+        if len(ctx) > CONTEXT_CHARS:  # a merged backlog makes a long context: keep its end, from a word start
+            ctx = "..." + ctx[-CONTEXT_CHARS:].split(" ", 1)[-1]
         user = f"Earlier sentences (context only):\n{ctx}\n\nNew sentence to translate:\n{en}"
         if self.concise:
             user += CONCISE
