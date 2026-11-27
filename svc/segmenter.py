@@ -14,6 +14,16 @@ import re
 # text arrives or the speaker pauses.
 SENT_END = re.compile(r'[.!?…]+["”’)\]]*\s+')
 
+# A single full stop after a title or an initial ("Mr. Smith", "C. S. Lewis", "4 B.C. and") or before a lower-case
+# word ("3 p.m. we pray") does not end the sentence.
+_ABBR = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Rev|Prof|Gen|Mt|vs)|\b[A-Za-z])\.$")
+
+
+def _not_an_end(text: str, m) -> bool:
+    if m.group().strip() != ".":
+        return False
+    return bool(_ABBR.search(text[:m.start() + 1])) or text[m.end():m.end() + 1].islower()
+
 
 class Segmenter:
     def __init__(self, max_chars: int = 220):
@@ -48,6 +58,8 @@ def split_spans(pending: str, final: bool = False, max_chars: int = 220) -> tupl
             out.append((piece, at + lead, at + lead + len(piece)))
 
     for m in SENT_END.finditer(pending):
+        if _not_an_end(pending, m):
+            continue
         add(pending[cut:m.end()], cut)
         cut = m.end()
 
