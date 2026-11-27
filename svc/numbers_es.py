@@ -102,6 +102,27 @@ def _time(h: int, m: int) -> str:
     return hh + " y " + int_to_words(m)
 
 
+_MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
+           "noviembre", "diciembre"]
+_FRAC = {2: ("un medio", "medios"), 3: ("un tercio", "tercios"), 4: ("un cuarto", "cuartos")}
+
+
+def _date(m) -> str:
+    """'25/12/2025' -> '25 de diciembre de 2025' (digits are spelled out later); US order when it must be."""
+    d, mo = int(m[1]), int(m[2])
+    if mo > 12 and d <= 12:
+        d, mo = mo, d
+    if not (1 <= d <= 31 and 1 <= mo <= 12):
+        return m[0]
+    return ("primero" if d == 1 else str(d)) + " de " + _MONTHS[mo - 1] + " de " + m[3]
+
+
+def _frac(m) -> str:
+    n, d = int(m[1]), int(m[2])
+    one, many = _FRAC[d]
+    return one if n == 1 else int_to_words(n) + " " + many
+
+
 def numbers_to_words(text: str) -> str:
     t = text
     t = _BOOK_ABBR_RX.sub(lambda m: _BOOK_ABBR[m[1]], t)  # "Jn. 3:16" -> "Juan 3:16" (before the numbered books)
@@ -155,24 +176,6 @@ def numbers_to_words(text: str) -> str:
         return forms[0]
     t = re.sub(r"\b(\d{1,2})(\.?[ºª°]|er|ra|ro|do|da|to|ta|vo|va|no|na|mo|ma)(?![\wáéíóú])", ordn, t)
     # Dates d/m/yyyy and simple fractions ("3/4" -> "tres cuartos"); other slashes stay.
-    _MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre",
-               "noviembre", "diciembre"]
-    _FRAC = {2: ("un medio", "medios"), 3: ("un tercio", "tercios"), 4: ("un cuarto", "cuartos")}
-
-    def _date(m) -> str:
-        """'25/12/2025' -> '25 de diciembre de 2025' (digits are spelled out later); US order when it must be."""
-        d, mo = int(m[1]), int(m[2])
-        if mo > 12 and d <= 12:
-            d, mo = mo, d
-        if not (1 <= d <= 31 and 1 <= mo <= 12):
-            return m[0]
-        return ("primero" if d == 1 else str(d)) + " de " + _MONTHS[mo - 1] + " de " + m[3]
-
-    def _frac(m) -> str:
-        n, d = int(m[1]), int(m[2])
-        one, many = _FRAC[d]
-        return one if n == 1 else int_to_words(n) + " " + many
-
     t = re.sub(r"\b(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})\b", _date, t)
     t = re.sub(r"(?<![\d/])([1-9])/([2-4])(?![\d/])", _frac, t)
     # Percents and dollars.

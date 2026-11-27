@@ -125,7 +125,6 @@ class Pipeline:
     def idle(self) -> bool:
         return self.sentence_q.empty() and self.voice_q.empty() and not getattr(self, "_busy", False)
 
-    # ---- translator thread --------------------------------------------
     def _translate_retry(self, en: str) -> str:
         """Translate; after an error or an empty answer try once more without the earlier sentences as context,
         so a passing glitch (or a confusing context) does not drop the sentence."""
@@ -139,6 +138,7 @@ class Pipeline:
             es = self.translate(en, [])
         return es or ""
 
+    # ---- translator thread --------------------------------------------
     def _translator(self):
         while not self.stop.is_set():
             try:
