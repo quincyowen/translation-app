@@ -19,6 +19,8 @@ class Hub:
         self.control = control
         self.clients: set[web.WebSocketResponse] = set()
         self.loop: asyncio.AbstractEventLoop | None = None
+        self.pipeline = None  # set by main: health() and catch_up() for the operator page
+        self.info: dict = {}  # set by main: settings shown on the operator page (voice, filter, ...)
 
     # ---- called from worker threads -------------------------------------
     def publish_json(self, obj: dict) -> None:
@@ -79,11 +81,14 @@ class Hub:
         app["keepalive"].cancel()
 
     async def _control_page(self, request):
-        return web.FileResponse(STATIC / "control.html")
+        return web.FileResponse(STATIC / "control.html", headers={"Cache-Control": "no-cache"})
 
     async def _state(self, request):
         s = self.control.state() if self.control else {}
         s["listeners"] = len(self.clients)
+        if self.pipeline is not None:
+            s.update(self.pipeline.health())
+        s["info"] = self.info
         return web.json_response(s)
 
     async def _set(self, request):
@@ -92,7 +97,10 @@ class Hub:
             return web.json_response({"error": "no control"}, status=404)
         if c.pin and request.headers.get("X-Pin") != c.pin:
             return web.json_response({"error": "pin"}, status=403)
-        data = await request.json()
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"error": "bad request"}, status=400)
         if c.set_mode(data.get("mode")):
             log.info("Mode set to %s", c.mode)
         if "gate_db" in data:
@@ -100,7 +108,10 @@ class Hub:
         if data.get("mark") and c.session:
             c.session.mark(str(data["mark"])[:80])
             log.info("Mark: %s", data["mark"])
-        return web.json_response(c.state())
+        out = c.state()
+        if data.get("catch_up") and self.pipeline is not None:
+            out["dropped"] = self.pipeline.catch_up()
+        return web.json_response(out)
 
     def app(self) -> web.Application:
         app = web.Application()

@@ -79,6 +79,8 @@ class Pipeline:
         self.rate = rate
         self.play_end = 0.0          # monotonic time the last sent unit finishes at real-time playback
         self.sentence_gap, self.gap_low, self.gap_high = max(0.0, sentence_gap), gap_low, gap_high
+        # For the operator page (health()): last caption and when it was sent, when the current translation began.
+        self.last_en, self.last_es, self.last_caption_t, self.busy_since = "", "", None, None
 
     def gap_for(self, backlog: float) -> float:
         """Silence between sentences: full `sentence_gap` up to gap_low s behind, 0 from gap_high s."""
@@ -100,6 +102,26 @@ class Pipeline:
             t.start()
         return self
 
+    def health(self, now: float | None = None) -> dict:
+        """What the operator page shows: is Spanish still coming out, and how far behind is it."""
+        now = time.monotonic() if now is None else now
+        return {
+            "last_en": self.last_en, "last_es": self.last_es,
+            "caption_age_s": None if self.last_caption_t is None else round(now - self.last_caption_t, 1),
+            "translating_s": None if self.busy_since is None else round(now - self.busy_since, 1),
+            "waiting_en": self.sentence_q.qsize(), "waiting_es": self.voice_q.qsize(),
+            "voice_behind_s": round(self.backlog(now), 1),
+        }
+
+    def catch_up(self) -> int:
+        """Operator's "catch up": drop English and Spanish still waiting, so the next sentence the speaker
+        says is the next one translated. Audio already sent to phones plays to its end. Returns how many
+        items were dropped."""
+        dropped = _drain(self.sentence_q, 10_000) + _drain(self.voice_q, 10_000)
+        if dropped:
+            log.warning("Operator catch-up: dropped %d waiting sentence(s)", len(dropped))
+        return len(dropped)
+
     def idle(self) -> bool:
         return self.sentence_q.empty() and self.voice_q.empty() and not getattr(self, "_busy", False)
 
@@ -111,6 +133,7 @@ class Pipeline:
             except queue.Empty:
                 continue
             self._busy = True
+            self.busy_since = time.monotonic()
             try:
                 batch = [first]
                 if self.sentence_q.qsize() + 1 >= self.merge_at:
@@ -130,6 +153,7 @@ class Pipeline:
                 self.history.append(en)
                 item = dict(en_raw=en, es_raw=es, en=self.f.mask(en), es=self.f.mask(es), voice=self.f.omit(es),
                             ts=ts, te=te, t_in=t_in, t_translate=t_tr, t_caption=time.monotonic())
+                self.last_en, self.last_es, self.last_caption_t = item["en"], item["es"], item["t_caption"]
                 if self.hub:
                     self.hub.publish_json({"type": "caption", "en": item["en"], "es": item["es"]})
                 self.voice_q.put(item)
@@ -137,6 +161,7 @@ class Pipeline:
                 log.exception("Translation error on: %s", first[0])
             finally:
                 self._busy = False
+                self.busy_since = None
 
     # ---- voice thread ---------------------------------------------------
     def _voice(self):

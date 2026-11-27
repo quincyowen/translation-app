@@ -22,27 +22,49 @@
   .modes button { font:inherit; border:2px solid transparent; border-radius:12px; padding:16px 6px; background:#8882; color:var(--fg); }
   .modes button.sel { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 20%, transparent); font-weight:700; }
   small { color:var(--muted); }
+  .modes button[data-m=off].sel { border-color:var(--off); background:color-mix(in srgb, var(--off) 20%, transparent); }
+  #conn { display:none; background:var(--off); color:#fff; font-weight:700; border-radius:14px; padding:14px 16px; margin-bottom:14px; }
+  #health { margin-top:6px; font-weight:600; }
+  #health.warn { color:#f59e0b; } #health.bad { color:var(--off); }
+  .cap { margin:4px 0 0; } .cap .lang { color:var(--muted); font-size:.8rem; font-weight:700; }
+  #catchup.urgent { border-color:#f59e0b; background:color-mix(in srgb, #f59e0b 25%, transparent); font-weight:700; }
+  #msg { display:block; min-height:1.2em; }
   .modes-like { font:inherit; width:100%; border:2px solid transparent; border-radius:12px; padding:14px; background:#8882; color:var(--fg); margin-bottom:8px; }
 </style>
 </head>
 <body>
 <h1>Spanish Translation — Control</h1>
 
+<div id="conn">⚠️ Lost connection to the translator Mac. Check that the Mac is awake and the app is running; this page reconnects by itself.</div>
+
 <div class="card">
   <div id="badge" class="idle">…</div>
+  <div id="health">Waiting for the first sentence…</div>
   <div class="meter"><div class="bar" id="bar"></div><div class="gate" id="gate"></div></div>
   <div class="scale"><span>-80 dB</span><span>-40</span><span>0</span></div>
   <small id="lvl"></small>
 </div>
 
 <div class="card">
+  <div class="cap"><span class="lang">ENGLISH HEARD</span><div id="en">—</div></div>
+  <div class="cap"><span class="lang">SPANISH SENT</span><div id="es">—</div></div>
+</div>
+
+<div class="card">
   <div class="modes">
-    <button data-m="auto">Auto</button>
+    <button data-m="auto">Auto<br><small>follows mics</small></button>
     <button data-m="on">Always on</button>
-    <button data-m="off">Off</button>
+    <button data-m="off">Off<br><small>mute</small></button>
   </div>
-  <small><b>Auto</b> translates only while the speaking mics are active (not worship).
-  <b>Off</b> mutes the interpreter.</small>
+  <small><b>Auto</b> (normal) translates only while the speaking mics are on, so worship is not translated.
+  <b>Off</b> mutes the Spanish until you pick Auto again.</small>
+  <small id="msg"></small>
+</div>
+
+<div class="card">
+  <button id="catchup" class="modes-like">⏩ Catch up to live</button><br>
+  <small>If the Spanish is far behind or seems stuck: skips the Spanish still waiting and jumps back to what the
+  speaker is saying now. If it stays stuck, quit and restart the app on the Mac.</small>
 </div>
 
 <div class="card">
@@ -55,7 +77,8 @@
   <input type="range" id="slider" min="-80" max="0" step="1">
   <small>Set the orange line just above room noise but below normal speaking level.</small>
 </div>
-<small id="listeners"></small>
+<small id="listeners"></small><br>
+<small id="info"></small>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -63,9 +86,37 @@ let pin = sessionStorage.getItem('pin') || '';
 const pct = db => Math.max(0, Math.min(100, (db + 80) / 80 * 100));
 let dragging = false;
 
+let lastOk = Date.now();
+const ago = sec => sec < 90 ? Math.round(sec) + ' s ago' : Math.round(sec / 60) + ' min ago';
+function say(text) { $('msg').textContent = text; if (text) setTimeout(() => { if ($('msg').textContent === text) $('msg').textContent = ''; }, 6000); }
+
+function health(s) {
+  const h = $('health');
+  let cls = '', text;
+  const waiting = (s.waiting_en || 0) + (s.waiting_es || 0);
+  if (s.translating_s > 20 || (s.waiting_en > 0 && s.caption_age_s > 30)) {
+    cls = 'bad'; text = '⚠️ Translation seems stuck. Press "Catch up to live" below.';
+  } else if (s.voice_behind_s > 10 || waiting > 3) {
+    cls = 'warn'; text = 'Spanish is ' + Math.round(s.voice_behind_s) + ' s behind the speaker' + (waiting ? ' (' + waiting + ' waiting)' : '');
+  } else if (s.caption_age_s == null) {
+    text = s.mode === 'off' ? 'Spanish is muted' : 'Waiting for the first sentence…';
+  } else {
+    text = '✓ Spanish working · last line ' + ago(s.caption_age_s);
+    if (s.voice_behind_s >= 2) text += ' · voice ' + Math.round(s.voice_behind_s) + ' s behind';
+  }
+  h.className = cls; h.textContent = text;
+  $('catchup').classList.toggle('urgent', cls !== '');
+}
+
 async function poll() {
   try {
-    const s = await (await fetch('/api/state')).json();
+    const r = await fetch('/api/state', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const s = await r.json();
+    lastOk = Date.now(); $('conn').style.display = 'none';
+    if (s.last_en !== undefined) { $('en').textContent = s.last_en || '—'; $('es').textContent = s.last_es || '—'; health(s); }
+    const i = s.info || {};
+    if (i.voice) $('info').textContent = 'Voice: ' + i.voice + ' · Content filter: ' + (i.filter ? 'ON' : 'OFF') + ' · Recording: ' + (i.recording ? 'on' : 'off');
     $('bar').style.width = pct(s.level_db) + '%';
     $('gate').style.left = pct(s.gate_db) + '%';
     $('lvl').textContent = 'Level ' + s.level_db.toFixed(0) + ' dB';
@@ -76,19 +127,37 @@ async function poll() {
     b.textContent = s.mode === 'off' ? 'MUTED' : (s.active ? 'SPEAKING — translating' : 'Idle — not translating');
     document.querySelectorAll('.modes button').forEach(x => x.classList.toggle('sel', x.dataset.m === s.mode));
     $('listeners').textContent = s.listeners + ' phone listener(s) on the web page';
-  } catch (e) {}
+  } catch (e) {
+    if (Date.now() - lastOk > 3000) $('conn').style.display = 'block';
+  }
 }
 
 async function send(body) {
-  let r = await fetch('/api/control', { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Pin':pin }, body:JSON.stringify(body) });
-  if (r.status === 403) {
-    pin = prompt('PIN') || ''; sessionStorage.setItem('pin', pin);
-    r = await fetch('/api/control', { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Pin':pin }, body:JSON.stringify(body) });
-  }
+  const post = () => fetch('/api/control', { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Pin':pin }, body:JSON.stringify(body) });
+  let r;
+  try {
+    r = await post();
+    if (r.status === 403) {
+      pin = prompt('This page needs the operator PIN') || ''; sessionStorage.setItem('pin', pin);
+      r = await post();
+    }
+  } catch (e) { say('⚠️ Could not reach the translator Mac - nothing was changed.'); return null; }
+  if (r.status === 403) { say('Wrong PIN - nothing was changed.'); return null; }
+  if (!r.ok) { say('⚠️ The translator did not accept that (error ' + r.status + ').'); return null; }
   poll();
+  return r.json();
 }
 
-document.querySelectorAll('.modes button').forEach(b => b.onclick = () => send({ mode: b.dataset.m }));
+document.querySelectorAll('.modes button').forEach(b => b.onclick = () => {
+  if (b.dataset.m === 'off' && !b.classList.contains('sel') &&
+      !confirm('Turn the Spanish OFF?\n\nListeners will hear nothing until you choose Auto again.')) return;
+  send({ mode: b.dataset.m });
+});
+$('catchup').onclick = async () => {
+  if (!confirm('Skip the Spanish that is still waiting and jump back to what the speaker is saying now?')) return;
+  const r = await send({ catch_up: true });
+  if (r) say(r.dropped ? 'Skipped ' + r.dropped + ' waiting sentence(s). Spanish is back to live.' : 'Nothing was waiting - Spanish is already live.');
+};
 $('mark').onclick = () => { send({ mark: 'stream start' }); $('mark').textContent = '📍 Marked ✓'; setTimeout(() => $('mark').textContent = '📍 Mark stream start', 2000); };
 $('slider').oninput = e => { dragging = true; $('gdb').textContent = e.target.value; };
 $('slider').onchange = e => { send({ gate_db: +e.target.value }).then(() => dragging = false); };

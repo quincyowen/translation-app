@@ -198,6 +198,9 @@ def main():
     pipe = Pipeline(translate, speak, hub, session, ctl, out, cfilter, base_speed=a.tts_speed,
                     max_speed=a.max_speed, condense_at=a.condense_at, rate=tts_mod.SAMPLE_RATE,
                     sentence_gap=a.sentence_gap)
+    hub.pipeline = pipe
+    hub.info = {"translator": a.translator, "voice": "off" if speak is None else (a.voice or a.tts),
+                "filter": not a.no_filter, "asr": a.asr, "recording": session is not None}
 
     asr_ctx = tuple(int(x) for x in a.asr_context.split(","))
     asr = StreamingASR(on_sentence=pipe.put, context_size=asr_ctx,
