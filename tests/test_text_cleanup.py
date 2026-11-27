@@ -44,4 +44,12 @@ assert speakable("Pedro & Juan") == "Pedro y Juan"
 assert speakable("Pedro &amp; Juan") == "Pedro y Juan"
 assert speakable("A&B") == "A y B"
 assert speakable("Hermanos &  hermanas") == "Hermanos y hermanas"
+
+# v. / vv. / cap. / pág. before a number are spoken in full
+assert speakable("Juan 3, v. 16") == "Juan tres, versículo dieciséis"
+assert speakable("cap. 3, v. 4") == "capítulo tres, versículo cuatro"
+assert speakable("vv. 16-18").startswith("versículos dieciséis")
+assert speakable("pág. 12") == "página doce"
+assert speakable("Ver v. 5.") == "Ver versículo cinco."
+assert speakable("el v. de") == "el v. de"
 print("text cleanup ok")
