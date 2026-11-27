@@ -50,6 +50,14 @@ assert f.omit("¿Qué carajo?") == "¿Qué?"
 assert f.omit("Es, mierda, verdad.") == "Es, verdad."
 for clean in ["pisto", "a cocky man", "damnation", "bastard"]:
     assert not f.has(clean) and f.omit(clean) == clean, clean
+# self-censored spellings are caught too
+assert f.mask("f*ck this") == "f*** this" and f.omit("f*ck this") == "this"
+assert f.mask("sh*t happens") == "s*** happens" and f.omit("sh*t happens") == "happens"
+assert f.mask("you b*tch") == "you b****"
+assert f.has("a**hole") and f.has("f*cking")
+assert f.mask("what the f**k") == "what the f***"
+for clean in ["shiitake", "b*tween"]:
+    assert not f.has(clean), clean
 # a missing extra-words file is ignored, the built-in list still works
 assert ContentFilter(extra_file="/nonexistent/words.txt").has("fuck")
 # NoFilter passes text through untouched
