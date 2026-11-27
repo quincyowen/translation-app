@@ -252,7 +252,8 @@ def clean_output(s: str) -> str:
     s = re.sub(r"\s*[(\[](?:Nota|Note|N\. ?del ?T\.)\s*:[^)\]]*[)\]]\s*$", "", s, flags=re.I)
     s = re.sub(r"\*+", "", s)
     s = re.sub(r"^[-–•]\s+", "", s.strip())  # a list bullet in front of the answer, not a dialogue dash
-    if len(s) > 1 and s[0] in "\"'«“" and s[-1] in "\"'»”":
+    pairs = {'"': '"', "'": "'", "«": "»", "“": "”"}  # one pair of quotes around the whole answer only
+    if len(s) > 1 and s[0] in pairs and s[-1] == pairs[s[0]] and s[0] not in s[1:-1] and s[-1] not in s[1:-1]:
         s = s[1:-1].strip()
     return s
 
