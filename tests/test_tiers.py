@@ -54,3 +54,12 @@ assert clean_output("La traducción de la Biblia es buena.") == "La traducción 
 assert clean_output("Aquí está: la casa") == "Aquí está: la casa"
 assert clean_output("Hola (Juan 3:16)") == "Hola (Juan 3:16)"
 print("clean_output chatter ok")
+
+# translator's notes in any case and in square brackets are removed too; Bible references stay
+assert clean_output("Hola (nota: algo)") == "Hola"
+assert clean_output("Hola [Nota: literal]") == "Hola"
+assert clean_output("Amén (N. del T.: literal)") == "Amén"
+assert clean_output("Amén [n. del t.: x]") == "Amén"
+assert clean_output("Hola (Juan 3:16)") == "Hola (Juan 3:16)"
+assert clean_output("Leamos [Salmo 23]") == "Leamos [Salmo 23]"
+print("clean_output notes ok")
