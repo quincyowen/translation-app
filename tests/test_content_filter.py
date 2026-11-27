@@ -59,6 +59,14 @@ assert f.mask("what the f**k") == "what the f***"
 for clean in ["shiitake", "b*tween"]:
     assert not f.has(clean), clean
 
+# more explicit words; church words and names stay clean
+for bad in ["you dipshit", "apeshit", "chickenshit", "jackass", "douchebag", "asshat", "comemierda", "¡Puñeta!", "mamagüevo"]:
+    assert f.has(bad), bad
+assert f.mask("you dipshit") == "you d******"
+assert f.mask("¡Puñeta!") == "¡P*****!"
+for clean in ["la hostia consagrada", "Jackson", "Cassius", "Massachusetts", "jack", "Douglas"]:
+    assert not f.has(clean), clean
+
 # self-censored Spanish spellings are caught too
 assert f.mask("¡Qué m*erda!") == "¡Qué m*****!" and f.omit("¡Qué m*erda!") == "¡Qué!"
 assert f.mask("esa p*ta") == "esa p***"

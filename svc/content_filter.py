@@ -23,7 +23,7 @@ EN = [
     r"cunt\w*", r"dick(?:head|s)?", r"cock(?:sucker\w*)?", r"puss(?:y|ies)",
     r"piss(?:ed|ing)?(?: off)?", r"twat\w*", r"wank\w*", r"bollocks", r"prick\w*",
     r"slut\w*", r"whore\w*", r"skank\w*", r"jackoff", r"jerkoff",
-    r"nigg\w*", r"fag(?:s|got\w*)?", r"retard(?:s|ed)?", r"porn\w*",
+    r"nigg\w*", r"fag(?:s|got\w*)?", r"retard(?:s|ed)?", r"porn\w*", r"dipshit\w*", r"apeshit", r"chickenshit\w*", r"jackass\w*", r"douche\w*", r"asshat\w*",
     r"f\*+ck\w*", r"sh\*+t\w*", r"b\*+tch\w*", r"a\*+hole\w*",  # self-censored spellings ("f*ck", "sh*t")
 ]
 ES = [
@@ -32,7 +32,7 @@ ES = [
     r"verga\w*", r"vergu\w*", r"cono", r"jod(?:er|ete|anse|an)", r"jodid\w*", r"carajo",
     r"culero\w*", r"culer[ao]s?", r"maric[oa]n\w*", r"marica\w*", r"pinche\w*", r"cojon\w*",
     r"huev[oó]n\w*", r"gilipollas", r"malparid\w*", r"mamon\w*", r"pija", r"pijas",
-    r"zorra\w*", r"ramera(?:s)?", r"porno\w*", r"maldit[oa] sea",
+    r"zorra\w*", r"ramera(?:s)?", r"porno\w*", r"maldit[oa] sea", r"comemierd\w*", r"puneta\w*", r"mamaguev\w*",
     r"m\*+erd\w*", r"m\*+rd\w*", r"p\*+t[oa]s?", r"p\*+nche\w*", r"pend\*+j\w*",  # self-censored ("m*erda", "p*ta")
 ]
 # NOTE: "ramera" is used by the RV1960 (Rahab, Rev 17); it is listed because the translator could pick it
