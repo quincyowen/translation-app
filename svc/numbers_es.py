@@ -77,8 +77,10 @@ _BOOK_ABBR = {"Gn": "Génesis", "Gén": "Génesis", "Éx": "Éxodo", "Ex": "Éxo
               "Jn": "Juan", "Hch": "Hechos", "Ro": "Romanos", "Rom": "Romanos", "Co": "Corintios", "Gá": "Gálatas",
               "Gl": "Gálatas", "Ef": "Efesios", "Fil": "Filipenses", "Col": "Colosenses", "Ts": "Tesalonicenses",
               "Ti": "Timoteo", "Tim": "Timoteo", "He": "Hebreos", "Heb": "Hebreos", "Stg": "Santiago", "Pe": "Pedro",
-              "Ap": "Apocalipsis"}
-_BOOK_ABBR_RX = re.compile(r"\b(" + "|".join(sorted(_BOOK_ABBR, key=len, reverse=True)) + r")\.?(?=\s+\d{1,3}:\d)")
+              "Ap": "Apocalipsis", "Mat": "Mateo", "Mar": "Marcos", "Luc": "Lucas", "Apoc": "Apocalipsis",
+              "Gal": "Gálatas"}
+_BOOK_ABBR_RX = re.compile(r"(?:\b|(?<=\b[1-3]))(" + "|".join(sorted(_BOOK_ABBR, key=len, reverse=True))
+                           + r")\.?(?=\s+\d{1,3}:\d)")  # also glued to its number: "2Co 5:17"
 
 _NUM = r"(?:\d{1,3}(?:[,.]\d{3})+(?!\d)|\d+)"   # 1,234 / 1.234 / 2025 (no space groups: "en 2025 300 personas")
 
@@ -125,7 +127,9 @@ def _frac(m) -> str:
 
 def numbers_to_words(text: str) -> str:
     t = text
-    t = _BOOK_ABBR_RX.sub(lambda m: _BOOK_ABBR[m[1]], t)  # "Jn. 3:16" -> "Juan 3:16" (before the numbered books)
+    def book(m):  # "Jn. 3:16" -> "Juan 3:16", "2Co 5:17" -> "2 Corintios 5:17" (before the numbered books)
+        return (" " if m.start() and m.string[m.start() - 1].isdigit() else "") + _BOOK_ABBR[m[1]]
+    t = _BOOK_ABBR_RX.sub(book, t)
     # Numbered Bible books.
     t = re.sub(rf"\b([1-3])\s+({_BOOKS_F})\b", lambda m: _ORD[int(m[1])][1].capitalize() + " de " + m[2], t)
     t = re.sub(rf"\b([1-3])\s+({_BOOKS_M})\b", lambda m: _ORD[int(m[1])][0].capitalize() + " de " + m[2], t)

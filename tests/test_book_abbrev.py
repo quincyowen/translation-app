@@ -12,3 +12,10 @@ assert f("1 Pe 1:3") == "Primera de Pedro uno, tres", f("1 Pe 1:3")
 assert f("He visto 3 casas") == "He visto tres casas", f("He visto 3 casas")
 assert f("Pr. Juan") == "Pr. Juan"
 print("book abbreviations ok")
+# the number glued to the abbreviation, and a few longer abbreviations
+assert f("2Co 5:17") == "Segunda de Corintios cinco, diecisiete", f("2Co 5:17")
+assert f("1Co 13:4") == "Primera de Corintios trece, cuatro", f("1Co 13:4")
+assert f("1Jn 1:9") == "Primera de Juan uno, nueve", f("1Jn 1:9")
+assert f("Mat. 5:3") == "Mateo cinco, tres", f("Mat. 5:3")
+assert f("Apoc 21:4") == "Apocalipsis veintiuno, cuatro", f("Apoc 21:4")
+assert f("Lucas 2:1") == "Lucas dos, uno"
