@@ -70,6 +70,15 @@ _ORD = {1: ("primero", "primera", "primer"), 2: ("segundo", "segunda"), 3: ("ter
 # Numbered books: "1 Corintios" -> "Primera de Corintios"; "2 Reyes" -> "Segundo de Reyes".
 _BOOKS_F = "Corintios|Tesalonicenses|Timoteo|Pedro|Juan"
 _BOOKS_M = "Samuel|Reyes|Crónicas|Cronicas|Macabeos"
+# Spanish Bible book abbreviations; expanded only right before chapter:verse ("Jn. 3:16", "1 Co 13:4").
+_BOOK_ABBR = {"Gn": "Génesis", "Gén": "Génesis", "Éx": "Éxodo", "Ex": "Éxodo", "Lv": "Levítico", "Nm": "Números",
+              "Dt": "Deuteronomio", "Jos": "Josué", "Sal": "Salmo", "Pr": "Proverbios", "Prov": "Proverbios",
+              "Is": "Isaías", "Jer": "Jeremías", "Mt": "Mateo", "Mr": "Marcos", "Mc": "Marcos", "Lc": "Lucas",
+              "Jn": "Juan", "Hch": "Hechos", "Ro": "Romanos", "Rom": "Romanos", "Co": "Corintios", "Gá": "Gálatas",
+              "Gl": "Gálatas", "Ef": "Efesios", "Fil": "Filipenses", "Col": "Colosenses", "Ts": "Tesalonicenses",
+              "Ti": "Timoteo", "Tim": "Timoteo", "He": "Hebreos", "Heb": "Hebreos", "Stg": "Santiago", "Pe": "Pedro",
+              "Ap": "Apocalipsis"}
+_BOOK_ABBR_RX = re.compile(r"\b(" + "|".join(sorted(_BOOK_ABBR, key=len, reverse=True)) + r")\.?(?=\s+\d{1,3}:\d)")
 
 _NUM = r"(?:\d{1,3}(?:[,.]\d{3})+(?!\d)|\d+)"   # 1,234 / 1.234 / 2025 (no space groups: "en 2025 300 personas")
 
@@ -95,6 +104,8 @@ def _time(h: int, m: int) -> str:
 
 def numbers_to_words(text: str) -> str:
     t = text
+    # Expand book abbreviations before numbered books.
+    t = _BOOK_ABBR_RX.sub(lambda m: _BOOK_ABBR[m[1]], t)  # "Jn. 3:16" -> "Juan 3:16" (before the numbered books)
     # Numbered Bible books.
     t = re.sub(rf"\b([1-3])\s+({_BOOKS_F})\b", lambda m: _ORD[int(m[1])][1].capitalize() + " de " + m[2], t)
     t = re.sub(rf"\b([1-3])\s+({_BOOKS_M})\b", lambda m: _ORD[int(m[1])][0].capitalize() + " de " + m[2], t)
