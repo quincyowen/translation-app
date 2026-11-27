@@ -32,4 +32,10 @@ assert speakable("**Hola** [hermanos]   #iglesia") == "Hola hermanos iglesia"
 assert clean_output("Traducción: «Dios es amor.»") == "Dios es amor."
 assert clean_output("  Translation: **Gracia** y paz  ") == "Gracia y paz"
 assert clean_output('"') == '"'
+
+# HTML-style tags are dropped whole; a lone < or > is not a tag and no words are lost
+assert speakable("Dios <i>es</i> amor") == "Dios es amor"
+assert speakable("Hola <br/> hermanos") == "Hola hermanos"
+assert speakable("<b>Gracia</b> y paz") == "Gracia y paz"
+assert speakable("a < b y c > d") == "a b y c d"
 print("text cleanup ok")
