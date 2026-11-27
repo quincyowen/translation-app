@@ -218,12 +218,21 @@ class LLMTranslator:
 
 def clean_output(s: str) -> str:
     import re
-    s = s.strip().split("\n")[0].strip()
+    # Keep a translation the model wrapped over several lines (no words lost), but stop at a blank line or at a
+    # line that starts a note, a label, an alternative, a list item or an explanation.
+    lines = [ln.strip() for ln in s.strip().split("\n")]
+    keep = lines[:1]
+    for ln in lines[1:]:
+        if not ln or re.match(r"[(\[]|[-–•*]|(?:Nota|Note|N\. ?del ?T\.|Explicación|Explanation|Translation"
+                              r"|Traducción|Alternativ\w*|Literal\w*|This|Here|O bien|Or)\b", ln, re.I):
+            break
+        keep.append(ln)
+    s = " ".join(keep)
     s = re.sub(r"^(?:Spanish translation|Translation to Spanish|Traducción al español|Spanish|Español|Traducción"
-               r"|Translation)\s*:\s*", "", s, flags=re.I)
+                r"|Translation)\s*:\s*", "", s, flags=re.I)
     s = re.sub(r"^(?:(?:Sure|Claro|Of course|Por supuesto)[!,.]?\s*)?(?:Here is|Here's|Aquí está|Aquí tienes|La)"
-               r"(?: the| la)?(?: Spanish)? (?:translation|traducción)(?: al español| in Spanish)?(?: es)?\s*:\s*",
-               "", s, flags=re.I)  # chatter in front of the answer ("Here is the translation: ...")
+                r"(?: the| la)?(?: Spanish)? (?:translation|traducción)(?: al español| in Spanish)?(?: es)?\s*:\s*",
+                "", s, flags=re.I)  # chatter in front of the answer ("Here is the translation: ...")
     # a trailing translator's note from the model, any case, in ( ) or [ ]: "(Nota: ...)", "[N. del T.: ...]"
     s = re.sub(r"\s*[(\[](?:Nota|Note|N\. ?del ?T\.)\s*:[^)\]]*[)\]]\s*$", "", s, flags=re.I)
     s = re.sub(r"\*+", "", s)
