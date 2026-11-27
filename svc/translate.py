@@ -138,7 +138,7 @@ CONCISE = ("\n\n(The Spanish voice is running behind: give a shorter, condensed 
 
 
 def sentence_ends(s: str) -> int:
-    """How many sentences end in `s` (a run like "?!\" counts once); at least 1, so a fragment counts as one."""
+    """How many sentences end in `s` (a run like "?!" counts once); at least 1, so a fragment counts as one."""
     import re
     return max(1, len(re.findall(r"[.!?…]+(?=\s|$|[\"'”»)])", s.strip())))
 

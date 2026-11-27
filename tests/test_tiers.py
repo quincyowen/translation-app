@@ -76,10 +76,10 @@ assert clean_output("Traducción: Dios es\nfiel.") == "Dios es fiel."
 print("clean_output wrapped lines ok")
 
 # outer quotes are removed only when one pair wraps the whole answer
-assert clean_output('\"Ven\" y \"va\"') == '\"Ven\" y \"va\"'
+assert clean_output('"Ven" y "va"') == '"Ven" y "va"'
 assert clean_output('“Gracia” y “paz”') == '“Gracia” y “paz”'
 assert clean_output("'Ven' y 'va'") == "'Ven' y 'va'"
 assert clean_output('«Hola, hermanos.»') == "Hola, hermanos."
-assert clean_output('\"Hola, hermanos.\"') == "Hola, hermanos."
+assert clean_output('"Hola, hermanos."') == "Hola, hermanos."
 assert clean_output('“Dios es fiel.”') == "Dios es fiel."
 print("clean_output quotes ok")
