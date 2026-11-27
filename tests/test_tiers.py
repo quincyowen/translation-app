@@ -32,3 +32,12 @@ assert clean_output("TRANSLATION TO SPANISH: «Hola»") == "Hola"
 assert clean_output("Español: Paz") == "Paz"
 assert clean_output("Hola: amigos") == "Hola: amigos"
 print("clean_output labels ok")
+
+# a list bullet in front of the answer is removed; dialogue dashes and negative numbers stay
+assert clean_output("- Hola, hermanos.") == "Hola, hermanos."
+assert clean_output("• Paz") == "Paz"
+assert clean_output("– Gracia") == "Gracia"
+assert clean_output("* Amén") == "Amén"
+assert clean_output("—Hola —dijo él.") == "—Hola —dijo él."
+assert clean_output("-5 grados") == "-5 grados"
+print("clean_output bullets ok")
