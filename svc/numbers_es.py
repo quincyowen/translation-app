@@ -183,6 +183,8 @@ def numbers_to_words(text: str) -> str:
     def usd(m):
         whole = int_to_words(_int(m[1]))
         s = "un dólar" if whole == "uno" else _apocope(whole) + " dólares"
+        if whole.endswith(("millón", "millones")):
+            s = whole + " de dólares"  # "cinco millones de dólares"
         if m[2] and int(m[2]):
             s += " con " + int_to_words(int(m[2].ljust(2, "0"))) + " centavos"
         return s
