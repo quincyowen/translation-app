@@ -26,6 +26,7 @@ EN = [
     r"nigg\w*", r"fag(?:s|got\w*)?", r"retard(?:s|ed)?", r"porn\w*",
     r"dipshit\w*", r"apeshit", r"chickenshit\w*", r"jackass\w*", r"douche\w*", r"asshat\w*",
     r"f\*+ck\w*", r"sh\*+t\w*", r"b\*+tch\w*", r"a\*+hole\w*",  # self-censored spellings ("f*ck", "sh*t")
+    r"wtf", r"stfu", r"sh!t\w*", r"b!tch\w*",  # chat abbreviations and "!\" spellings
 ]
 ES = [
     r"mierd\w*", r"put[oa]s?", r"putaz[oa]s?", r"hijo de puta", r"hijos de puta", r"hijueputa\w*",
@@ -35,6 +36,7 @@ ES = [
     r"huev[oó]n\w*", r"gilipollas", r"malparid\w*", r"mamon\w*", r"pija", r"pijas",
     r"zorra\w*", r"ramera(?:s)?", r"porno\w*", r"maldit[oa] sea", r"comemierd\w*", r"puneta\w*", r"mamaguev\w*",
     r"culo(?:s)?", r"cagad[oa]s?", r"cagar", r"me cago", r"pelotud\w*", r"bolud\w*", r"joto(?:s)?", r"cojud\w*",
+    r"hdp", r"ptm", r"ctm",  # chat abbreviations
     r"m\*+erd\w*", r"m\*+rd\w*", r"p\*+t[oa]s?", r"p\*+nche\w*", r"pend\*+j\w*",  # self-censored ("m*erda", "p*ta")
 ]
 # NOTE: "ramera" is used by the RV1960 (Rahab, Rev 17); it is listed because the translator could pick it
