@@ -80,4 +80,11 @@ assert ContentFilter(extra_file="/nonexistent/words.txt").has("fuck")
 from svc.content_filter import NoFilter
 nf = NoFilter()
 assert nf.has("fuck") is False and nf.mask("fuck") == "fuck" and nf.omit("fuck") == "fuck"
+# more Spanish crude words; ordinary and Bible words with the same letters stay clean
+f = ContentFilter()
+for bad in ["el culo", "una cagada", "me cago en todo", "qué pelotudo", "boludo", "ese joto", "cojudo"]:
+    assert f.has(bad), bad
+assert f.mask("una cagada") == "una c*****"
+for clean in ["ridículo", "vehículo", "Jotam", "pollo", "joven", "cultos"]:
+    assert not f.has(clean), clean
 print("content filter ok")
