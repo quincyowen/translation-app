@@ -135,10 +135,12 @@ def numbers_to_words(text: str) -> str:
         if n not in _ORD:
             return int_to_words(n) + (" grados" if "°" in suf else "")  # "25°" is a temperature or angle
         forms = _ORD[n]
+        if re.search(r"\b(?:la|las|una|esta|nuestra)\s+$", before, re.I):
+            return forms[1]  # a feminine article before it: "la 3° vez" -> "la tercera vez"
         if suf in ("ª", "a", "ra", "da", "ta", "va", "na", "ma"):
             return forms[1]
         # primer/tercer before a noun ("el 1er día", "el 3.º lugar"), primero/tercero otherwise
-        if len(forms) == 3 and (suf == "er" or re.match(r"\s+[a-záéíóúñ]", m.string[m.end():])):
+        if len(forms) == 3 and (suf == "er" or re.match(r"\s+(?!(?:de|del|y|o)\b)[a-záéíóúñ]", m.string[m.end():])):
             return forms[2]
         return forms[0]
     t = re.sub(r"\b(\d{1,2})(\.?[ºª°]|er|ra|ro|do|da|to|ta|vo|va|no|na|mo|ma)(?![\wáéíóú])", ordn, t)
