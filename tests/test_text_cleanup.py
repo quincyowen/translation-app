@@ -38,4 +38,10 @@ assert speakable("Dios <i>es</i> amor") == "Dios es amor"
 assert speakable("Hola <br/> hermanos") == "Hola hermanos"
 assert speakable("<b>Gracia</b> y paz") == "Gracia y paz"
 assert speakable("a < b y c > d") == "a b y c d"
+
+# "&" is read as "y"
+assert speakable("Pedro & Juan") == "Pedro y Juan"
+assert speakable("Pedro &amp; Juan") == "Pedro y Juan"
+assert speakable("A&B") == "A y B"
+assert speakable("Hermanos &  hermanas") == "Hermanos y hermanas"
 print("text cleanup ok")
