@@ -132,6 +132,12 @@ CONCISE = ("\n\n(The Spanish voice is running behind: give a shorter, condensed 
            "meaning; drop filler words and repetitions.)")
 
 
+def sentence_ends(s: str) -> int:
+    """How many sentences end in `s` (a run like "?!\" counts once); at least 1, so a fragment counts as one."""
+    import re
+    return max(1, len(re.findall(r"[.!?…]+(?=\s|$|[\"'”»)])", s.strip())))
+
+
 class LLMTranslator:
     concise = False   # set by the pipeline while the voice is far behind
     """Offline translation with a local instruction model through mlx-lm.
@@ -194,15 +200,19 @@ class LLMTranslator:
         self.prompt_tokens = len(toks)
         out = []
         eos = set(self.tok.eos_token_ids) if hasattr(self.tok, "eos_token_ids") else {self.tok.eos_token_id}
+        # enough room for a long or merged input; stop at a line break only once every English sentence has its
+        # Spanish (a merged backlog may come back one sentence per line)
+        limit = max(self.max_tokens, 2 * len(self.tok.encode(en, add_special_tokens=False)) + 32)
+        ends = sentence_ends(en)
         try:
             for tok, _ in generate_step(self.mx.array(toks), self.model, prompt_cache=self.cache,
-                                        max_tokens=self.max_tokens):
+                                        max_tokens=limit):
                 t = int(tok)
                 if t in eos:
                     break
                 out.append(t)
-                if t == self.nl_id() and out[:-1]:
-                    break  # one line only
+                if t == self.nl_id() and out[:-1] and sentence_ends(self.tok.decode(out)) >= ends:
+                    break  # one line only, once the whole input is translated
         finally:
             self._restore()
         return clean_output(self.tok.decode(out))
