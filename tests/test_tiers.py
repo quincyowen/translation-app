@@ -24,3 +24,11 @@ from svc.translate import fix_opus_dates
 assert fix_opus_dates("alrededor del 4 A.C., y del 57 D. C.") == "alrededor del 4 a.C., y del 57 d.C."
 assert fix_opus_dates("Washington D.C.") == "Washington D.C."
 print("opus dates ok")
+
+# longer labels in front of the answer are removed; ordinary colons stay
+assert clean_output("Traducción al español: Hola, hermanos.") == "Hola, hermanos."
+assert clean_output("Spanish translation: Hola") == "Hola"
+assert clean_output("TRANSLATION TO SPANISH: «Hola»") == "Hola"
+assert clean_output("Español: Paz") == "Paz"
+assert clean_output("Hola: amigos") == "Hola: amigos"
+print("clean_output labels ok")
