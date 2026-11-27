@@ -101,4 +101,7 @@ for bad in ["fck", "fcking", "f-ck", "sh1t", "b1tches", "a$$", "a$$hole", "$hit"
 assert f.omit("es una f-cking mentira") == "es una mentira"
 for clean in ["shift", "bitcoin", "pass", "assist", "$5", "a$"]:
     assert not f.has(clean), clean
+# Bible and everyday words that end in "-culo" or contain a short abbreviation stay clean (whole-word matching)
+for clean in ["versículo", "oráculo", "círculo", "artículo", "minúsculo", "Hechos", "ptmo", "actm", "swtf"]:
+    assert not f.has(clean), clean
 print("content filter ok")
