@@ -106,6 +106,8 @@ class ContentFilter:
         # nothing left but punctuation (e.g. "Damn!" -> "!"): speak nothing
         if not any(c.isalnum() for c in s):
             return ""
+        s = re.sub(r"\(\s*\)|\[\s*\]|«\s*»|“\s*”", " ", s)  # brackets or quotes left empty by a removed word
+        s = re.sub(r"\s{2,}", " ", s).strip()  # clean up extra spaces from bracket removal
         return s
 
 
