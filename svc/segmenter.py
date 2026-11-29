@@ -18,6 +18,31 @@ SENT_END = re.compile(r'[.!?…]+["”’)\]]*\s+')
 _ABBR = re.compile(r"(?:\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Rev|Prof|Gen|Mt|vs)|\b[A-Za-z])\.$")
 
 
+# A run-on with no usable comma is cut just before a clause word, so the next piece starts a clause
+# ("... wasn't community | because this is the friendliest church I've ever been to.") instead of
+# leaving a fragment that is translated alone (Nov 29 live test: "I've ever been to." -> "He visto jamás.").
+_CLAUSE = re.compile(r" (?=(?:because|and|but|so|or|that|which|who|when|where|while|if|then|until|unless|"
+                     r"although|though)\b)", re.I)
+# A held fragment that stops on one of these words ("... moving to the") cannot run on into a new sentence that
+# starts with one of the STARTERS; if the next speech does, the speaker dropped the thought and started over.
+_DANGLING = {"the", "a", "an", "to", "of", "for", "in", "on", "at", "with", "from", "into", "about", "my", "our",
+             "your", "his", "their", "its"}
+_STARTERS = {"because", "but", "and", "so", "then", "now", "well", "yeah", "okay", "if", "when", "while",
+             "although", "we", "you", "he", "she", "they", "it", "this", "that", "these", "those", "there", "what",
+             "how", "why", "who", "let", "i", "i'm", "i've"}
+
+
+def fragment_breaks(held: str, nxt: str) -> bool:
+    """True when the held, unfinished fragment `held` should be sent on its own rather than joined to `nxt`:
+    it stops on an article or preposition and `nxt` starts a new sentence with a capitalized clause word
+    ("When are you moving to the" + "Because there are people who ..."). A name ("to the" + "Bahamas") or a
+    lower-case continuation still joins."""
+    last = held.rstrip().rsplit(None, 1)[-1].lower() if held.strip() else ""
+    first = nxt.lstrip().split(None, 1)[0] if nxt.strip() else ""
+    word = first.strip(",.;:!?\"'“”").lower().replace("’", "'")
+    return last in _DANGLING and first[:1].isupper() and word in _STARTERS
+
+
 def _not_an_end(text: str, m) -> bool:
     if m.group().strip() != ".":
         return False
@@ -65,9 +90,11 @@ def split_spans(pending: str, final: bool = False, max_chars: int = 220) -> tupl
     rest = pending[cut:]
 
     # A speaker who rolls on without a full stop shouldn't stall the
-    # translation: split long runs at a comma, else at a space.
+    # translation: split long runs at a comma, else before a clause word, else at a space.
     while len(rest) > max_chars:
         idx = rest.rfind(", ", 0, max_chars)
+        if idx < max_chars // 2:
+            idx = max((m.start() for m in _CLAUSE.finditer(rest, 0, max_chars)), default=-1)
         if idx < max_chars // 2:
             idx = rest.rfind(" ", 0, max_chars)
         if idx <= 0:

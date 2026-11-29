@@ -24,12 +24,23 @@ class Hub:
 
     # ---- called from worker threads -------------------------------------
     def publish_json(self, obj: dict) -> None:
-        if self.loop:
-            asyncio.run_coroutine_threadsafe(self._broadcast(obj=obj), self.loop)
+        self._publish(obj=obj)
 
     def publish_audio(self, pcm: bytes) -> None:
-        if self.loop:
-            asyncio.run_coroutine_threadsafe(self._broadcast(data=pcm), self.loop)
+        self._publish(data=pcm)
+
+    def _publish(self, **kw) -> None:
+        """Hand a broadcast to the server loop. While the app shuts down the loop may already be closed: then
+        nothing is sent, and the caller (the translator) still records the sentence (Nov 29: "Event loop is
+        closed" here dropped the last sentence from the session)."""
+        loop = self.loop
+        if loop is None or loop.is_closed():
+            return
+        coro = self._broadcast(**kw)
+        try:
+            asyncio.run_coroutine_threadsafe(coro, loop)
+        except RuntimeError:  # closed between the check and the call
+            coro.close()
 
     # ---- event-loop side -------------------------------------------------
     async def _send(self, ws, obj, data):

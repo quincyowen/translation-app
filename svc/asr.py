@@ -11,7 +11,7 @@ from typing import Callable
 
 import numpy as np
 
-from .segmenter import split_spans
+from .segmenter import fragment_breaks, split_spans
 
 log = logging.getLogger("asr")
 
@@ -202,6 +202,8 @@ class StreamingASR:
             return "".join(c for t in word for c in t.text.lower() if c.isalnum())
 
         def deliver(piece: str, t_start: float, t_end: float) -> None:
+            if self.held is not None and fragment_breaks(self.held[0], piece):
+                flush_held("speaker started a new sentence")  # "... moving to the" + "Because there are ..."
             if self.held is not None:  # join the held fragment to the first text after it
                 h_text, h_start, _, _ = self.held
                 self.held = None

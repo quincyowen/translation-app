@@ -33,7 +33,7 @@ EN = [
 ES = [
     r"mierd\w*", r"put[oa]s?", r"putaz[oa]s?", r"hijo de puta", r"hijos de puta", r"hijueputa\w*",
     r"pendej\w*", r"cabron\w*", r"chingad\w*", r"ching(?:ar|o|a|as|an|ue|uen)", r"chingon\w*",
-    r"verga\w*", r"vergu\w*", r"cono", r"jod(?:er|ete|anse|an)", r"jodid\w*", r"carajo",
+    r"verga\w*", r"vergud[oa]s?", r"cono", r"jod(?:er|ete|anse|an)", r"jodid\w*", r"carajo",
     r"culero\w*", r"culer[ao]s?", r"maric[oa]n\w*", r"marica\w*", r"pinche\w*", r"cojon\w*",
     r"huev[oó]n\w*", r"gilipollas", r"malparid\w*", r"mamon\w*", r"pija", r"pijas",
     r"zorra\w*", r"ramera(?:s)?", r"porno\w*", r"maldit[oa] sea", r"comemierd\w*", r"puneta\w*", r"mamaguev\w*",
@@ -43,9 +43,15 @@ ES = [
     r"pingas?",  # sexual slang
     r"m\*+erd\w*", r"m\*+rd\w*", r"p\*+t[oa]s?", r"p\*+nche\w*", r"pend\*+j\w*",  # self-censored ("m*erda", "p*ta")
 ]
+# "vergu\w*" used to be listed and masked "vergüenza" (shame) in a live sermon; only "vergudo/a" is vulgar.
 # NOTE: "ramera" is used by the RV1960 (Rahab, Rev 17); it is listed because the translator could pick it
 # for a casual English word, but preachers quoting Scripture may want it allowed: see ALLOW below.
-ALLOW_DEFAULT = {"ramera", "rameras", "shittim"}  # Rahab (Josh 2), acacia wood (Ex 25)
+ALLOW_DEFAULT = {"ramera", "rameras", "shittim",  # Rahab (Josh 2), acacia wood (Ex 25)
+                 "zorras"}  # foxes (RV1960 Mt 8:20 "Las zorras tienen guaridas", Cnt 2:15, Jue 15:4)
+# Scripture phrases where a listed word is the ordinary one: the cock crowing (Peter's denial, KJV) and
+# "kick against the pricks" (Acts 9:5, 26:14 KJV).
+_COCK_AFTER = re.compile(r"\s+(?:crow|crew|crows|crowed|crowing|had crowed)\b")
+_PRICKS_BEFORE = re.compile(r"against\s+the\s+$")
 
 
 def _fold(s: str) -> str:
@@ -56,6 +62,16 @@ def _fold(s: str) -> str:
         base = "".join(c for c in d if unicodedata.category(c) != "Mn")
         out.append(base.lower()[:1] if base else ch.lower()[:1] or ch)
     return "".join(out)
+
+
+def _is_scripture(folded: str, a: int, b: int) -> bool:
+    """'cock' right before crow/crew ("before the cock crow"), 'pricks' right after "against the"."""
+    word = folded[a:b]
+    if word == "cock":
+        return bool(_COCK_AFTER.match(folded[b:]))
+    if word == "pricks":
+        return bool(_PRICKS_BEFORE.search(folded[:a]))
+    return False
 
 
 def _is_name(text: str, a: int, b: int) -> bool:
@@ -82,7 +98,8 @@ class ContentFilter:
     def _spans(self, text: str):
         folded = _fold(text)
         for m in self.rx.finditer(folded):
-            if m.group(0) not in self.allow and not _is_name(text, m.start(), m.end()):
+            if (m.group(0) not in self.allow and not _is_name(text, m.start(), m.end())
+                    and not _is_scripture(folded, m.start(), m.end())):
                 yield m.start(), m.end()
 
     def has(self, text: str) -> bool:

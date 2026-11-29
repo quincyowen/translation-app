@@ -9,6 +9,7 @@ which handles sermon language, idioms and Scripture better, and costs
 pennies per service rather than a subscription. It needs ANTHROPIC_API_KEY.
 """
 import logging
+import re
 from pathlib import Path
 
 log = logging.getLogger("translate")
@@ -121,7 +122,9 @@ Rules:
 - Keep every number exactly (chapters, verses, years, amounts); write chapter and verse numbers as digits.
 - Keep personal and place names (biblical names in their usual Spanish form: Jesús, Pedro, Belén).
 - Translate the meaning, not word by word. Old or poetic words get their natural Spanish sense (cattle "lowing" =
-  "mugiendo"). The filler "You see," = "Miren,". Call-and-response "Everybody say X" = "Todos digan: X".
+  "mugiendo"). The filler "You see," = "Miren," (only when the English says "you see" or "look"). Call-and-response
+  "Everybody say X" = "Todos digan: X" (only when the English says "say"; the congregation's echo "X" is just "X").
+  "Make it happen" = "hacer que suceda".
 - Never add anything that is not in the sentence (no names, places or explanations).
 - Translate only the words given. If the English is an unfinished fragment (e.g. "It's the", "and in the form of a"),
   translate just that fragment, even if it stays incomplete; never complete it, pad it or invent the missing words.
@@ -144,6 +147,63 @@ def sentence_ends(s: str) -> int:
     """How many sentences end in `s` (a run like "?!" counts once); at least 1, so a fragment counts as one."""
     import re
     return max(1, len(re.findall(r"[.!?…]+(?=\s|$|[\"'”»)])", s.strip())))
+
+
+_SAY = re.compile(r"\b(?:say|says|said|saying|shout|repeat|tell)\b", re.I)
+_LOOK = re.compile(r"\b(?:see|look|looking|listen|hey|watch|behold)\b", re.I)
+_TODOS = re.compile(r"^\s*Todos\s+digan\s*:\s*", re.I)
+_MIREN_HEAD = re.compile(r"^\s*¡?Miren\s*[,.:!]+\s*", re.I)
+_MIREN_TAIL = re.compile(r",\s*miren\s*([.!?…]*)\s*$", re.I)
+
+
+def _clause_key(c: str) -> str:
+    return " ".join(re.sub(r"[^\w\s]", " ", c.lower()).split())
+
+
+def _repeats(clauses: list[str]) -> bool:
+    """The last comma clause (two words or more) is the previous one again, or its ending."""
+    if len(clauses) < 2:
+        return False
+    last, prev = _clause_key(clauses[-1]), _clause_key(clauses[-2])
+    return len(last.split()) >= 2 and (prev == last or prev.endswith(" " + last))
+
+
+def tidy_llm(es: str, en: str) -> str:
+    """Remove things the small model adds by itself (Nov 29 live test):
+    * a "Todos digan:" call-and-response opener when the English has no "say" (the echo "That's on me." came
+      out as 'Todos digan: Es mi responsabilidad.'), with the quotes it put around the rest;
+    * a "Miren," filler at the start or end when the English has no see/look/listen/hey ("So I encourage you to
+      do that." -> "Miren, les animo a hacer eso."); a lone "Miren," becomes "" so the pipeline retries;
+    * a trailing comma clause that repeats the one before it when the English does not repeat
+      ("That's on you." -> "Si eso es de usted, es de usted.");
+    * an answer far longer than the English (a lone "Right." came back as an earlier sentence): "" too."""
+    s = es.strip()
+    if not s:
+        return s
+    if len(s.split()) > 2 * len(en.split()) + 4:
+        return ""  # far longer than the English ("Right." -> a whole earlier sentence): retried without context
+    if not _SAY.search(en):
+        m = _TODOS.match(s)
+        if m:
+            s = s[m.end():].strip()
+            if len(s) >= 2 and s[0] in "\"“«" and s[-1] in "\"”»":
+                s = s[1:-1].strip()
+            elif len(s) >= 3 and s[0] in "\"“«" and s[-2] in "\"”»" and s[-1] in ".!?":
+                s = s[1:-2].strip() + s[-1]
+            s = s[:1].upper() + s[1:]
+    if not _LOOK.search(en):
+        m = _MIREN_HEAD.match(s)
+        if m:
+            s = s[m.end():].strip()
+            s = s[:1].upper() + s[1:]
+        s = _MIREN_TAIL.sub(lambda m: m.group(1) or ".", s)
+    if not any(c.isalnum() for c in s):
+        return ""
+    body, end = re.match(r"^(.*?)([.!?…]*)$", s, re.S).groups()
+    parts = re.split(r",\s+", body)
+    if _repeats(parts) and not _repeats(re.split(r",\s+", en.strip().rstrip(".!?…"))):
+        s = ", ".join(parts[:-1]) + (end or ".")
+    return s
 
 
 class LLMTranslator:
@@ -225,7 +285,7 @@ class LLMTranslator:
                     break  # one line only, once the whole input is translated
         finally:
             self._restore()
-        return clean_output(self.tok.decode(out))
+        return tidy_llm(clean_output(self.tok.decode(out)), en)
 
     _nl = None
 
