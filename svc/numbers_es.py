@@ -204,6 +204,9 @@ def numbers_to_words(text: str) -> str:
         first = n == 1 and m[1].lower().startswith("siglo")
         return m[1] + " " + ("primero" if first else int_to_words(n))
     t = re.sub(r"\b([Ss]iglos?|[Cc]apítulos?)\s+([IVXL]+)\b", roman, t)
+    # "24/7" is said "veinticuatro siete"; capitals glued to a number get a space ("CO2" -> "CO dos", not "COdos").
+    t = re.sub(r"\b24/7\b", "veinticuatro siete", t)
+    t = re.sub(r"(?<=[A-Z])(?=\d)", " ", t)
     # Remaining numbers: decimals, then integers (with thousands separators).
     t = re.sub(rf"(?<![\d,.])({_NUM}(?:[.,]\d+)?)(?![\d])", lambda m: _num(m[1]), t)
     return t
