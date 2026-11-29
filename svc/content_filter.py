@@ -71,10 +71,17 @@ class ContentFilter:
         words = sorted(set(words), key=len, reverse=True)
         self.rx = re.compile(r"(?<![\w*])(?:" + "|".join(w.replace(" ", r"\s+") for w in words) + r")(?![\w*])")
 
+    def _is_name(self, text: str, a: int, b: int) -> bool:
+        """'Dick' written as a name: capital D and a capitalized word right next to it ("Dick Johnson", "Moby Dick",
+        "Philip K. Dick"). The lower-case slang, "Dick move" and "dickhead" are still caught."""
+        if text[a:b] != "Dick":
+            return False
+        return bool(re.match(r"\s+[A-Z][a-z]", text[b:]) or re.search(r"[A-Z][a-z]*\.?\s+$", text[:a]))
+
     def _spans(self, text: str):
         folded = _fold(text)
         for m in self.rx.finditer(folded):
-            if m.group(0) not in self.allow:
+            if m.group(0) not in self.allow and not self._is_name(text, m.start(), m.end()):
                 yield m.start(), m.end()
 
     def has(self, text: str) -> bool:
