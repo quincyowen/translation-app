@@ -58,6 +58,14 @@ def _fold(s: str) -> str:
     return "".join(out)
 
 
+def _is_name(text: str, a: int, b: int) -> bool:
+    """'Dick' written as a name: capital D and a capitalized word right next to it ("Dick Johnson", "Moby Dick",
+    "Philip K. Dick"). The lower-case slang, "Dick move" and "dickhead" are still caught."""
+    if text[a:b] != "Dick":
+        return False
+    return bool(re.match(r"\s+[A-Z][a-z]", text[b:]) or re.search(r"[A-Z][a-z]*\.?\s+$", text[:a]))
+
+
 class ContentFilter:
     def __init__(self, extra_file: str | None = None, allow: set[str] | None = None):
         words = EN + ES
@@ -71,17 +79,10 @@ class ContentFilter:
         words = sorted(set(words), key=len, reverse=True)
         self.rx = re.compile(r"(?<![\w*])(?:" + "|".join(w.replace(" ", r"\s+") for w in words) + r")(?![\w*])")
 
-    def _is_name(self, text: str, a: int, b: int) -> bool:
-        """'Dick' written as a name: capital D and a capitalized word right next to it ("Dick Johnson", "Moby Dick",
-        "Philip K. Dick"). The lower-case slang, "Dick move" and "dickhead" are still caught."""
-        if text[a:b] != "Dick":
-            return False
-        return bool(re.match(r"\s+[A-Z][a-z]", text[b:]) or re.search(r"[A-Z][a-z]*\.?\s+$", text[:a]))
-
     def _spans(self, text: str):
         folded = _fold(text)
         for m in self.rx.finditer(folded):
-            if m.group(0) not in self.allow and not self._is_name(text, m.start(), m.end()):
+            if m.group(0) not in self.allow and not _is_name(text, m.start(), m.end()):
                 yield m.start(), m.end()
 
     def has(self, text: str) -> bool:
@@ -104,6 +105,7 @@ class ContentFilter:
             last = b
         out.append(text[last:])
         s = "".join(out)
+        s = re.sub(r"\(\s*\)|\[\s*\]|«\s*»|“\s*”", " ", s)  # brackets or quotes left empty by a removed word
         s = re.sub(r"\s+([,.;:!?])", r"\1", s)
         s = re.sub(r"([¡¿])\s+", r"\1", s)
         s = re.sub(r"[,;:]+\s*([.!?…])", r"\1", s)
@@ -113,8 +115,6 @@ class ContentFilter:
         # nothing left but punctuation (e.g. "Damn!" -> "!"): speak nothing
         if not any(c.isalnum() for c in s):
             return ""
-        s = re.sub(r"\(\s*\)|\[\s*\]|«\s*»|“\s*”", " ", s)  # brackets or quotes left empty by a removed word
-        s = re.sub(r"\s{2,}", " ", s).strip()  # clean up extra spaces from bracket removal
         return s
 
 
